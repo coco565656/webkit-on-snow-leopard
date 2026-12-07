@@ -82,6 +82,18 @@ static BOOL WKButtonCellStateAnimationRunning(id cell, SEL selector)
     return NO;
 }
 
+static void WKSetButtonHighlighted(NSButtonCell *cell, SEL selector, BOOL highlighted, BOOL animated)
+{
+    [cell setHighlighted:highlighted];
+}
+
+static BOOL isWatDemo(NSURL *page)
+{
+    return [[page scheme] isEqualToString:@"https"] && [[page host] isEqualToString:@"webassembly.github.io"]
+        && (![page port] || [[page port] integerValue] == 443)
+        && ([[page path] isEqualToString:@"/wabt/demo/wat2wasm"] || [[page path] isEqualToString:@"/wabt/demo/wat2wasm/"]);
+}
+
 static NSMenu *addMenu(NSMenu *menu, NSString *title)
 {
     NSMenuItem *item = [[[NSMenuItem alloc] initWithTitle:title action:NULL keyEquivalent:@""] autorelease];
@@ -687,6 +699,26 @@ static BOOL isWebURL(NSURL *url)
     NSURL *url = [request URL];
     BOOL link = [[action objectForKey:WebActionNavigationTypeKey] intValue] == WebNavigationTypeLinkClicked;
     NSUInteger modifiers = [[action objectForKey:WebActionModifierFlagsKey] unsignedIntegerValue];
+    if (link && frame == [sender mainFrame] && isWatDemo([[[frame dataSource] response] URL])
+        && [[url absoluteString] hasPrefix:@"data:application/wasm;base64,"]) {
+        [listener ignore];
+        if ([[url absoluteString] length] > 8 * 1024 * 1024) {
+            [_status setStringValue:@"Module is too large to save."];
+            return;
+        }
+        NSData *bytes = [NSData dataWithContentsOfURL:url];
+        if (![bytes length]) {
+            [_status setStringValue:@"Could not decode the module."];
+            return;
+        }
+        NSSavePanel *panel = [NSSavePanel savePanel];
+        if ([panel runModalForDirectory:nil file:@"module.wasm"] == NSOKButton) {
+            NSError *error = nil;
+            BOOL saved = [bytes writeToFile:[panel filename] options:NSDataWritingAtomic error:&error];
+            [_status setStringValue:saved ? @"Module saved." : [error localizedDescription]];
+        }
+        return;
+    }
     if (link && (modifiers & NSCommandKeyMask) && isWebURL(url)) {
         [listener ignore];
         [self addTabWithURL:url select:(modifiers & NSShiftKeyMask) != 0];
@@ -791,9 +823,7 @@ static BOOL isWebURL(NSURL *url)
         return;
     [self visitFinishedInView:sender];
     NSURL *page = [[[frame dataSource] response] URL];
-    if ([[page scheme] isEqualToString:@"https"] && [[page host] isEqualToString:@"webassembly.github.io"]
-        && (![page port] || [[page port] integerValue] == 443)
-        && ([[page path] isEqualToString:@"/wabt/demo/wat2wasm"] || [[page path] isEqualToString:@"/wabt/demo/wat2wasm/"])) {
+    if (isWatDemo(page)) {
         NSString *missing = [sender stringByEvaluatingJavaScriptFromString:
             @"document.getElementById('split-grid') && !document.querySelector('#split-grid textarea, #split-grid [contenteditable=true]') ? 'yes' : 'no'"];
         if ([missing isEqualToString:@"yes"]) {
@@ -844,6 +874,9 @@ int main(int argc, char **argv)
     SEL stateAnimationSelector = NSSelectorFromString(@"_stateAnimationRunning");
     if (![NSButtonCell instancesRespondToSelector:stateAnimationSelector])
         class_addMethod([NSButtonCell class], stateAnimationSelector, (IMP)WKButtonCellStateAnimationRunning, "c@:");
+    SEL highlight = NSSelectorFromString(@"_setHighlighted:animated:");
+    if (![NSButtonCell instancesRespondToSelector:highlight])
+        class_addMethod([NSButtonCell class], highlight, (IMP)WKSetButtonHighlighted, "v@:cc");
     WKBrowser *browser = [[WKBrowser alloc] init];
     [app setDelegate:browser];
     [app run];

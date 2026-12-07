@@ -17,19 +17,15 @@
     var output = document.createElement('pre');
     output.style.cssText = 'white-space:pre-wrap;word-wrap:break-word;margin:8px 0';
     output.setAttribute('role', 'status');
-    var download = document.createElement(a);
-    download.textContent = Save module.wasm;
-    download.download = module.wasm;
+    var download = document.createElement('a');
+    download.textContent = 'Save module.wasm';
     download.hidden = true;
-    var binaryURL;
     function clearResult() {
-        if (binaryURL) URL.revokeObjectURL(binaryURL);
-        binaryURL = null;
         download.hidden = true;
-        download.removeAttribute(href);
-        output.textContent = ;
+        download.removeAttribute('href');
+        output.textContent = '';
     }
-    input.addEventListener(input, clearResult);
+    input.addEventListener('input', clearResult);
     var compiler;
     form.onsubmit = function (event) {
         event.preventDefault();
@@ -42,8 +38,10 @@
             module.resolveNames();
             module.validate();
             var bytes = module.toBinary({}).buffer;
-            binaryURL = URL.createObjectURL(new Blob([bytes], {type:application/wasm}));
-            download.href = binaryURL;
+            var chunks = [];
+            for (var start = 0; start < bytes.length; start += 8192)
+                chunks.push(String.fromCharCode.apply(null, bytes.subarray(start, start + 8192)));
+            download.href = 'data:application/wasm;base64,' + btoa(chunks.join(''));
             download.hidden = false;
             var preview = [];
             for (var i = 0; i < Math.min(bytes.length, 256); ++i)
