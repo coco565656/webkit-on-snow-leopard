@@ -26,6 +26,7 @@ test -f "$curl_archive"
 work=$(mktemp -d "$PWD/build.XXXXXXXX")
 app="$work/WKBrowser.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+bash wat-editor/package.sh "$app/Contents/Resources"
 cp -R Safari505Chrome "$app/Contents/Resources/"
 cp "$dist/WKBrowser.app/Contents/Info.plist" "$app/Contents/"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $bundle_id" \

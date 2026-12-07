@@ -790,6 +790,18 @@ static BOOL isWebURL(NSURL *url)
     if (frame != [sender mainFrame])
         return;
     [self visitFinishedInView:sender];
+    NSURL *page = [[[frame dataSource] response] URL];
+    if ([[page scheme] isEqualToString:@"https"] && [[page host] isEqualToString:@"webassembly.github.io"]
+        && (![page port] || [[page port] integerValue] == 443)
+        && ([[page path] isEqualToString:@"/wabt/demo/wat2wasm"] || [[page path] isEqualToString:@"/wabt/demo/wat2wasm/"])) {
+        NSString *missing = [sender stringByEvaluatingJavaScriptFromString:
+            @"document.getElementById('split-grid') && !document.querySelector('#split-grid textarea, #split-grid [contenteditable=true]') ? 'yes' : 'no'"];
+        if ([missing isEqualToString:@"yes"]) {
+            NSString *path = [[NSBundle mainBundle] pathForResource:@"WKWatEditor" ofType:@"js"];
+            NSString *script = path ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : nil;
+            if (script) [sender stringByEvaluatingJavaScriptFromString:script];
+        }
+    }
     if (_diagnostics)
         NSLog(@"FINISHED %@ %@", [sender mainFrameURL], [sender mainFrameTitle]);
 }
