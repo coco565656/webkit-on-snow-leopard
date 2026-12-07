@@ -1,0 +1,17 @@
+<!doctype html><meta charset=utf-8><title>Cascade layers</title>
+<style>
+@layer first, second;
+@layer first { #normal, #base, #nested, #outer, #important, #inline {color:rgb(1,2,3)} #important, #inline {color:rgb(4,5,6)!important} }
+@layer second { span[id] {color:rgb(7,8,9)} #important,#inline {color:rgb(10,11,12)!important} }
+@layer first.late { #nested,#outer {color:rgb(13,14,15)} }
+@layer first {#outer {color:rgb(16,17,18)}}
+#base {color:rgb(19,20,21)} #important,#inline {color:rgb(22,23,24)!important}
+</style><p id="report"></p>
+<span id="normal"></span><span id="base"></span><span id="nested"></span><i id="outer"></i><span id="important"></span><span id="inline" style="color:rgb(25,26,27)!important"></span>
+<script>
+var ids=['normal','base','nested','outer','important','inline'], wanted=[7,19,7,16,4,25];
+var values=ids.map(function(id){return Number(getComputedStyle(document.getElementById(id)).color.match(/\d+/)[0]);});
+var cssom=document.styleSheets[0].cssRules[0].cssText;
+document.title=(String(wanted)===String(values) && cssom.indexOf('@layer first, second;')===0?'PASS':'FAIL')+' '+values+' '+cssom;
+document.getElementById('report').textContent=document.title;
+</script>

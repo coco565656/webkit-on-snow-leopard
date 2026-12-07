@@ -1,0 +1,10 @@
+#!/bin/bash
+set -e
+sdk="$HOME/wk610-completion/powerpc-toolchain/cross/ppc-tiger-xcompiler/sdk/MacOSX10.4u.sdk"
+lib="$HOME/wk610-completion/powerpc-toolchain/cross/ppc-tiger-xcompiler/lib"
+ld="$HOME/wk610/mate-ppc-toolchain.5xvfpthi/ld97/opt/local/bin/ld-97"
+export DYLD_LIBRARY_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+objects=()
+for f in objects/*.o; do [[ "$f" == *tools_wat2wasm* ]] || objects+=("$f"); done
+"$ld" -arch ppc -force_cpusubtype_ALL -macosx_version_min 10.4 -syslibroot "$sdk" -dead_strip "$sdk/usr/lib/crt1.o" objects/src_tools_wat2wasm.cc.o "${objects[@]}" "$lib/libstdc++.a" "$lib/libgcc.a" "$lib/libtiger_runtime.a" "$lib/libef_ppc.a" "$lib/libemutls_w.a" -lSystemStubs -lSystem -lgcc_s.1 -o wat2wasm
+file wat2wasm

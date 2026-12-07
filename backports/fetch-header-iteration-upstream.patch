@@ -1,0 +1,198 @@
+From 68f5a2f24c94431e60a9517543ad28b25e5809c3 Mon Sep 17 00:00:00 2001
+From: Youenn Fablet <youennf@gmail.com>
+Date: Mon, 17 Oct 2022 12:05:09 -0700
+Subject: [PATCH] [Fetch API] Headers iteration should not happen on cached
+ headers list https://bugs.webkit.org/show_bug.cgi?id=246526
+ rdar://problem/101235580
+
+Reviewed by Chris Dumez.
+
+We introduce a change counter that is incremented anytime a JS API is mutating the headers (append, delete, set).
+We recreate the header list as needed, either on the first time or if the change counter tells us to do so.
+
+Covered by resynced WPT tests.
+
+* LayoutTests/imported/w3c/web-platform-tests/fetch/api/headers/headers-basic.any-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/fetch/api/headers/headers-basic.any.js:
+(test):
+* LayoutTests/imported/w3c/web-platform-tests/fetch/api/headers/headers-basic.any.worker-expected.txt:
+* Source/WebCore/Modules/fetch/FetchHeaders.cpp:
+(WebCore::FetchHeaders::append):
+(WebCore::FetchHeaders::remove):
+(WebCore::FetchHeaders::set):
+(WebCore::FetchHeaders::Iterator::next):
+(WebCore::FetchHeaders::Iterator::Iterator):
+* Source/WebCore/Modules/fetch/FetchHeaders.h:
+
+Canonical link: https://commits.webkit.org/255639@main
+---
+ .../headers/headers-basic.any-expected.txt    |  4 ++
+ .../fetch/api/headers/headers-basic.any.js    | 55 +++++++++++++++++++
+ .../headers-basic.any.worker-expected.txt     |  4 ++
+ Source/WebCore/Modules/fetch/FetchHeaders.cpp | 15 +++--
+ Source/WebCore/Modules/fetch/FetchHeaders.h   |  2 +
+ 5 files changed, 76 insertions(+), 4 deletions(-)
+
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/fetch/api/headers/headers-basic.any-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/fetch/api/headers/headers-basic.any-expected.txt
+index b9b252aadf3f5..6ea5a1b8ffbbe 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/fetch/api/headers/headers-basic.any-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/fetch/api/headers/headers-basic.any-expected.txt
+@@ -18,4 +18,8 @@ PASS Check values method
+ PASS Check entries method
+ PASS Check Symbol.iterator method
+ PASS Check forEach method
++PASS Iteration skips elements removed while iterating
++PASS Removing elements already iterated over causes an element to be skipped during iteration
++PASS Appending a value pair during iteration causes it to be reached during iteration
++PASS Prepending a value pair before the current element position causes it to be skipped during iteration and adds the current element a second time
+ 
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/fetch/api/headers/headers-basic.any.js b/LayoutTests/imported/w3c/web-platform-tests/fetch/api/headers/headers-basic.any.js
+index 398ddcfd3d639..ead1047645a15 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/fetch/api/headers/headers-basic.any.js
++++ b/LayoutTests/imported/w3c/web-platform-tests/fetch/api/headers/headers-basic.any.js
+@@ -218,3 +218,58 @@ test(function() {
+   });
+   assert_true(reference.next().done);
+ }, "Check forEach method");
++
++test(() => {
++  const headers = new Headers({"foo": "2", "baz": "1", "BAR": "0"});
++  const actualKeys = [];
++  const actualValues = [];
++  for (const [header, value] of headers) {
++    actualKeys.push(header);
++    actualValues.push(value);
++    headers.delete("foo");
++  }
++  assert_array_equals(actualKeys, ["bar", "baz"]);
++  assert_array_equals(actualValues, ["0", "1"]);
++}, "Iteration skips elements removed while iterating");
++
++test(() => {
++  const headers = new Headers({"foo": "2", "baz": "1", "BAR": "0", "quux": "3"});
++  const actualKeys = [];
++  const actualValues = [];
++  for (const [header, value] of headers) {
++    actualKeys.push(header);
++    actualValues.push(value);
++    if (header === "baz")
++      headers.delete("bar");
++  }
++  assert_array_equals(actualKeys, ["bar", "baz", "quux"]);
++  assert_array_equals(actualValues, ["0", "1", "3"]);
++}, "Removing elements already iterated over causes an element to be skipped during iteration");
++
++test(() => {
++  const headers = new Headers({"foo": "2", "baz": "1", "BAR": "0", "quux": "3"});
++  const actualKeys = [];
++  const actualValues = [];
++  for (const [header, value] of headers) {
++    actualKeys.push(header);
++    actualValues.push(value);
++    if (header === "baz")
++      headers.append("X-yZ", "4");
++  }
++  assert_array_equals(actualKeys, ["bar", "baz", "foo", "quux", "x-yz"]);
++  assert_array_equals(actualValues, ["0", "1", "2", "3", "4"]);
++}, "Appending a value pair during iteration causes it to be reached during iteration");
++
++test(() => {
++  const headers = new Headers({"foo": "2", "baz": "1", "BAR": "0", "quux": "3"});
++  const actualKeys = [];
++  const actualValues = [];
++  for (const [header, value] of headers) {
++    actualKeys.push(header);
++    actualValues.push(value);
++    if (header === "baz")
++      headers.append("abc", "-1");
++  }
++  assert_array_equals(actualKeys, ["bar", "baz", "baz", "foo", "quux"]);
++  assert_array_equals(actualValues, ["0", "1", "1", "2", "3"]);
++}, "Prepending a value pair before the current element position causes it to be skipped during iteration and adds the current element a second time");
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/fetch/api/headers/headers-basic.any.worker-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/fetch/api/headers/headers-basic.any.worker-expected.txt
+index b9b252aadf3f5..6ea5a1b8ffbbe 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/fetch/api/headers/headers-basic.any.worker-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/fetch/api/headers/headers-basic.any.worker-expected.txt
+@@ -18,4 +18,8 @@ PASS Check values method
+ PASS Check entries method
+ PASS Check Symbol.iterator method
+ PASS Check forEach method
++PASS Iteration skips elements removed while iterating
++PASS Removing elements already iterated over causes an element to be skipped during iteration
++PASS Appending a value pair during iteration causes it to be reached during iteration
++PASS Prepending a value pair before the current element position causes it to be skipped during iteration and adds the current element a second time
+ 
+diff --git a/Source/WebCore/Modules/fetch/FetchHeaders.cpp b/Source/WebCore/Modules/fetch/FetchHeaders.cpp
+index ead6595870619..f9775ed80f606 100644
+--- a/Source/WebCore/Modules/fetch/FetchHeaders.cpp
++++ b/Source/WebCore/Modules/fetch/FetchHeaders.cpp
+@@ -150,6 +150,7 @@ ExceptionOr<void> FetchHeaders::fill(const FetchHeaders& otherHeaders)
+ 
+ ExceptionOr<void> FetchHeaders::append(const String& name, const String& value)
+ {
++    ++m_updateCounter;
+     return appendToHeaderMap(name, value, m_headers, m_guard);
+ }
+ 
+@@ -167,6 +168,7 @@ ExceptionOr<void> FetchHeaders::remove(const String& name)
+     if (m_guard == FetchHeaders::Guard::Response && isForbiddenResponseHeaderName(name))
+         return { };
+ 
++    ++m_updateCounter;
+     m_headers.remove(name);
+ 
+     if (m_guard == FetchHeaders::Guard::RequestNoCors)
+@@ -198,6 +200,7 @@ ExceptionOr<void> FetchHeaders::set(const String& name, const String& value)
+     if (!canWriteResult.releaseReturnValue())
+         return { };
+ 
++    ++m_updateCounter;
+     m_headers.set(name, normalizedValue);
+ 
+     if (m_guard == FetchHeaders::Guard::RequestNoCors)
+@@ -224,6 +227,14 @@ void FetchHeaders::filterAndFill(const HTTPHeaderMap& headers, Guard guard)
+ 
+ std::optional<KeyValuePair<String, String>> FetchHeaders::Iterator::next()
+ {
++    if (m_keys.isEmpty() || m_updateCounter != m_headers->m_updateCounter) {
++        m_keys.resize(0);
++        m_keys.reserveCapacity(m_headers->m_headers.size());
++        for (auto& header : m_headers->m_headers)
++            m_keys.uncheckedAppend(header.key.convertToASCIILowercase());
++        std::sort(m_keys.begin(), m_keys.end(), WTF::codePointCompareLessThan);
++        m_updateCounter = m_headers->m_updateCounter;
++    }
+     while (m_currentIndex < m_keys.size()) {
+         auto key = m_keys[m_currentIndex++];
+         auto value = m_headers->m_headers.get(key);
+@@ -236,10 +247,6 @@ std::optional<KeyValuePair<String, String>> FetchHeaders::Iterator::next()
+ FetchHeaders::Iterator::Iterator(FetchHeaders& headers)
+     : m_headers(headers)
+ {
+-    m_keys.reserveInitialCapacity(headers.m_headers.size());
+-    for (auto& header : headers.m_headers)
+-        m_keys.uncheckedAppend(header.key.convertToASCIILowercase());
+-    std::sort(m_keys.begin(), m_keys.end(), WTF::codePointCompareLessThan);
+ }
+ 
+ } // namespace WebCore
+diff --git a/Source/WebCore/Modules/fetch/FetchHeaders.h b/Source/WebCore/Modules/fetch/FetchHeaders.h
+index 8a2812c0e67e5..9fcc1670c888e 100644
+--- a/Source/WebCore/Modules/fetch/FetchHeaders.h
++++ b/Source/WebCore/Modules/fetch/FetchHeaders.h
+@@ -75,6 +75,7 @@ class FetchHeaders : public RefCounted<FetchHeaders> {
+         Ref<FetchHeaders> m_headers;
+         size_t m_currentIndex { 0 };
+         Vector<String> m_keys;
++        size_t m_updateCounter { 0 };
+     };
+     Iterator createIterator() { return Iterator { *this }; }
+ 
+@@ -90,6 +91,7 @@ class FetchHeaders : public RefCounted<FetchHeaders> {
+ 
+     Guard m_guard;
+     HTTPHeaderMap m_headers;
++    uint64_t m_updateCounter { 0 };
+ };
+ 
+ inline FetchHeaders::FetchHeaders(Guard guard, HTTPHeaderMap&& headers)

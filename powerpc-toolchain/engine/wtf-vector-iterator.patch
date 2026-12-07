@@ -1,0 +1,13 @@
+--- a/Source/WTF/wtf/Vector.h
++++ b/Source/WTF/wtf/Vector.h
+@@ -22,3 +22,4 @@
+ 
+ #include <initializer_list>
++#include <iterator>
+ #include <limits>
+--- a/Source/WTF/wtf/text/IntegerToStringConversion.h
++++ b/Source/WTF/wtf/text/IntegerToStringConversion.h
+@@ -23,2 +23,3 @@
+ 
++#include <iterator>
+ #include <wtf/text/LChar.h>

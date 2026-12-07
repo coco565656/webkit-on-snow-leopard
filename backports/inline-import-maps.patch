@@ -1,0 +1,262 @@
+diff --git a/Source/WebCore/bindings/js/ScriptModuleLoader.cpp b/Source/WebCore/bindings/js/ScriptModuleLoader.cpp
+index c8664b1..1369574 100644
+--- a/Source/WebCore/bindings/js/ScriptModuleLoader.cpp
++++ b/Source/WebCore/bindings/js/ScriptModuleLoader.cpp
+@@ -49,6 +49,7 @@
+ #include <JavaScriptCore/JSSourceCode.h>
+ #include <JavaScriptCore/JSString.h>
+ #include <JavaScriptCore/Symbol.h>
++#include <wtf/JSONValues.h>
+ 
+ namespace WebCore {
+ 
+@@ -68,21 +69,120 @@ static bool isRootModule(JSC::JSValue importerModuleKey)
+     return importerModuleKey.isSymbol() || importerModuleKey.isUndefined();
+ }
+ 
+-static Expected<URL, ASCIILiteral> resolveModuleSpecifier(Document& document, const String& specifier, const URL& baseURL)
++static URL parseURLLikeSpecifier(const String& specifier, const URL& baseURL)
+ {
+-    // https://html.spec.whatwg.org/multipage/webappapis.html#resolve-a-module-specifier
++    if (specifier.startsWith('/') || specifier.startsWith("./") || specifier.startsWith("../"))
++        return URL(baseURL, specifier);
++    return URL(URL(), specifier);
++}
+ 
+-    URL absoluteURL(URL(), specifier);
+-    if (absoluteURL.isValid())
+-        return absoluteURL;
++static HashMap<String, URL> normalizeSpecifierMap(JSON::Object& object, const URL& baseURL)
++{
++    HashMap<String, URL> result;
++    for (auto& entry : object) {
++        if (entry.key.isEmpty())
++            continue;
++        auto keyURL = parseURLLikeSpecifier(entry.key, baseURL);
++        String key = keyURL.isValid() ? keyURL.string() : entry.key;
++        String address;
++        URL target;
++        if (entry.value->asString(address)) {
++            target = parseURLLikeSpecifier(address, baseURL);
++            if (key.endsWith('/') && !target.string().endsWith('/'))
++                target = { };
++        }
++        // Keep invalid targets as explicit blocks.
++        result.set(key, WTFMove(target));
++    }
++    return result;
++}
+ 
+-    if (!specifier.startsWith('/') && !specifier.startsWith("./") && !specifier.startsWith("../"))
+-        return makeUnexpected("Module specifier does not start with \"/\", \"./\", or \"../\"."_s);
++bool ScriptModuleLoader::registerImportMap(const String& input, const URL& baseURL)
++{
++    if (!m_acceptsImportMap)
++        return false;
++    m_acceptsImportMap = false;
++
++    RefPtr<JSON::Value> value;
++    RefPtr<JSON::Object> map;
++    if (!JSON::Value::parseJSON(input, value) || !value->asObject(map))
++        return false;
++
++    RefPtr<JSON::Object> imports;
++    RefPtr<JSON::Object> scopes;
++    RefPtr<JSON::Value> member;
++    if (map->getValue("imports"_s, member) && !member->asObject(imports))
++        return false;
++    if (map->getValue("scopes"_s, member) && !member->asObject(scopes))
++        return false;
++    if (imports)
++        m_imports = normalizeSpecifierMap(*imports, baseURL);
++    if (scopes) {
++        for (auto& entry : *scopes) {
++            URL scopeURL(baseURL, entry.key);
++            RefPtr<JSON::Object> scopedMap;
++            if (scopeURL.isValid() && entry.value->asObject(scopedMap))
++                m_scopedImports.set(scopeURL.string(), normalizeSpecifierMap(*scopedMap, baseURL));
++        }
++    }
++    return true;
++}
+ 
+-    auto result = document.completeURL(specifier, baseURL);
+-    if (!result.isValid())
+-        return makeUnexpected("Module name does not resolve to a valid URL."_s);
+-    return result;
++static Optional<URL> resolveImports(const HashMap<String, URL>& imports, const String& key, bool allowPrefix)
++{
++    auto exact = imports.find(key);
++    if (exact != imports.end())
++        return exact->value;
++    if (!allowPrefix)
++        return WTF::nullopt;
++
++    auto best = imports.end();
++    for (auto it = imports.begin(); it != imports.end(); ++it) {
++        if (it->key.endsWith('/') && key.startsWith(it->key)
++            && (best == imports.end() || it->key.length() > best->key.length()))
++            best = it;
++    }
++    if (best == imports.end())
++        return WTF::nullopt;
++    if (!best->value.isValid())
++        return URL();
++    URL resolved(best->value, key.substring(best->key.length()));
++    if (!resolved.isValid() || !resolved.string().startsWith(best->value.string()))
++        return URL();
++    return resolved;
++}
++
++Expected<URL, ASCIILiteral> ScriptModuleLoader::resolveModuleSpecifier(const String& specifier, const URL& baseURL)
++{
++    beginModuleLoading();
++    URL parsed = parseURLLikeSpecifier(specifier, baseURL);
++    String key = parsed.isValid() ? parsed.string() : specifier;
++    bool allowPrefix = !parsed.isValid() || parsed.protocolIsInHTTPFamily() || parsed.protocolIs("ftp")
++        || parsed.protocolIs("file") || parsed.protocolIs("ws") || parsed.protocolIs("wss");
++
++    Optional<URL> mapped;
++    unsigned scopeLength = 0;
++    for (const auto& scope : m_scopedImports) {
++        if (scope.key.length() <= scopeLength)
++            continue;
++        if (scope.key != baseURL.string()
++            && !(scope.key.endsWith('/') && baseURL.string().startsWith(scope.key)))
++            continue;
++        if (auto result = resolveImports(scope.value, key, allowPrefix)) {
++            mapped = WTFMove(result);
++            scopeLength = scope.key.length();
++        }
++    }
++    if (!mapped)
++        mapped = resolveImports(m_imports, key, allowPrefix);
++    if (mapped) {
++        if (!mapped->isValid())
++            return makeUnexpected("Import map blocks this module specifier."_s);
++        return WTFMove(*mapped);
++    }
++    if (parsed.isValid())
++        return parsed;
++    return makeUnexpected("Module specifier does not resolve to a valid URL."_s);
+ }
+ 
+ JSC::Identifier ScriptModuleLoader::resolve(JSC::JSGlobalObject* jsGlobalObject, JSC::JSModuleLoader*, JSC::JSValue moduleNameValue, JSC::JSValue importerModuleKey, JSC::JSValue)
+@@ -107,7 +207,7 @@ JSC::Identifier ScriptModuleLoader::resolve(JSC::JSGlobalObject* jsGlobalObject,
+     URL baseURL = responseURLFromRequestURL(*jsGlobalObject, importerModuleKey);
+     RETURN_IF_EXCEPTION(scope, { });
+ 
+-    auto result = resolveModuleSpecifier(m_document, specifier, baseURL);
++    auto result = resolveModuleSpecifier(specifier, baseURL);
+     if (!result) {
+         JSC::throwTypeError(jsGlobalObject, scope, result.error());
+         return { };
+@@ -264,7 +364,7 @@ JSC::JSInternalPromise* ScriptModuleLoader::importModule(JSC::JSGlobalObject* js
+     ASSERT(scriptFetcher);
+ 
+     auto specifier = moduleName->value(jsGlobalObject);
+-    auto result = resolveModuleSpecifier(m_document, specifier, baseURL);
++    auto result = resolveModuleSpecifier(specifier, baseURL);
+     if (!result)
+         return rejectPromise(globalObject, TypeError, result.error());
+ 
+diff --git a/Source/WebCore/bindings/js/ScriptModuleLoader.h b/Source/WebCore/bindings/js/ScriptModuleLoader.h
+index de29d2f..db410ea 100644
+--- a/Source/WebCore/bindings/js/ScriptModuleLoader.h
++++ b/Source/WebCore/bindings/js/ScriptModuleLoader.h
+@@ -28,6 +28,7 @@
+ #include "CachedModuleScriptLoader.h"
+ #include "CachedModuleScriptLoaderClient.h"
+ #include <JavaScriptCore/JSCJSValue.h>
++#include <wtf/Expected.h>
+ #include <wtf/HashSet.h>
+ #include <wtf/Noncopyable.h>
+ #include <wtf/URLHash.h>
+@@ -55,6 +56,8 @@ public:
+     ~ScriptModuleLoader();
+ 
+     Document& document() { return m_document; }
++    bool registerImportMap(const String&, const URL&);
++    void beginModuleLoading() { m_acceptsImportMap = false; }
+ 
+     JSC::Identifier resolve(JSC::JSGlobalObject*, JSC::JSModuleLoader*, JSC::JSValue moduleName, JSC::JSValue importerModuleKey, JSC::JSValue scriptFetcher);
+     JSC::JSInternalPromise* fetch(JSC::JSGlobalObject*, JSC::JSModuleLoader*, JSC::JSValue moduleKey, JSC::JSValue parameters, JSC::JSValue scriptFetcher);
+@@ -67,6 +70,12 @@ private:
+     URL moduleURL(JSC::JSGlobalObject&, JSC::JSValue);
+     URL responseURLFromRequestURL(JSC::JSGlobalObject&, JSC::JSValue);
+ 
++    using SpecifierMap = HashMap<String, URL>;
++    Expected<URL, ASCIILiteral> resolveModuleSpecifier(const String&, const URL&);
++    SpecifierMap m_imports;
++    HashMap<String, SpecifierMap> m_scopedImports;
++    bool m_acceptsImportMap { true };
++
+     Document& m_document;
+     HashMap<String, URL> m_requestURLToResponseURLMap;
+     HashSet<Ref<CachedModuleScriptLoader>> m_loaders;
+diff --git a/Source/WebCore/dom/ScriptElement.cpp b/Source/WebCore/dom/ScriptElement.cpp
+index 49ab721..f1b7fa4 100644
+--- a/Source/WebCore/dom/ScriptElement.cpp
++++ b/Source/WebCore/dom/ScriptElement.cpp
+@@ -46,6 +46,7 @@
+ #include "SVGScriptElement.h"
+ #include "ScriptController.h"
+ #include "ScriptDisallowedScope.h"
++#include "ScriptModuleLoader.h"
+ #include "ScriptRunner.h"
+ #include "ScriptSourceCode.h"
+ #include "ScriptableDocumentParser.h"
+@@ -162,6 +163,8 @@ Optional<ScriptElement::ScriptType> ScriptElement::determineScriptType(LegacyTyp
+     // Setting the attribute to an ASCII case-insensitive match for the string "module" means that the script is a module script.
+     if (equalLettersIgnoringASCIICase(type, "module"))
+         return ScriptType::Module;
++    if (m_element.isHTMLElement() && equalLettersIgnoringASCIICase(type, "importmap"))
++        return ScriptType::ImportMap;
+     return WTF::nullopt;
+ }
+ 
+@@ -220,6 +223,23 @@ bool ScriptElement::prepareScript(const TextPosition& scriptStartPosition, Legac
+     if (scriptType == ScriptType::Classic && !isScriptForEventSupported())
+         return false;
+ 
++    if (scriptType == ScriptType::ImportMap) {
++        if (hasSourceAttribute()) {
++            dispatchErrorEvent();
++            return false;
++        }
++        auto source = scriptContent();
++        const auto& policy = *document.contentSecurityPolicy();
++        bool hasKnownNonce = policy.allowScriptWithNonce(
++            m_element.attributeWithoutSynchronization(HTMLNames::nonceAttr), m_element.isInUserAgentShadowTree());
++        if (!policy.allowInlineScript(document.url().string(), m_startLineNumber, source, hasKnownNonce))
++            return false;
++        if (!document.moduleLoader().registerImportMap(source, document.baseURL()))
++            dispatchErrorEvent();
++        // Import maps are consumed here, with nothing left to execute.
++        return false;
++    }
++
+     // According to the spec, the module tag ignores the "charset" attribute as the same to the worker's
+     // importScript. But WebKit supports the "charset" for importScript intentionally. So to be consistent,
+     // even for the module tags, we handle the "charset" attribute.
+@@ -235,6 +255,7 @@ bool ScriptElement::prepareScript(const TextPosition& scriptStartPosition, Legac
+         }
+     } else {
+         ASSERT(scriptType == ScriptType::Module);
++        document.moduleLoader().beginModuleLoading();
+         if (!requestModuleScript(scriptStartPosition))
+             return false;
+     }
+diff --git a/Source/WebCore/dom/ScriptElement.h b/Source/WebCore/dom/ScriptElement.h
+index a69b457..03f7c93 100644
+--- a/Source/WebCore/dom/ScriptElement.h
++++ b/Source/WebCore/dom/ScriptElement.h
+@@ -69,7 +69,7 @@ public:
+     LoadableScript* loadableScript() { return m_loadableScript.get(); }
+ 
+     // https://html.spec.whatwg.org/multipage/scripting.html#concept-script-type
+-    enum class ScriptType { Classic, Module };
++    enum class ScriptType { Classic, Module, ImportMap };
+     ScriptType scriptType() const { return m_isModuleScript ? ScriptType::Module : ScriptType::Classic; }
+ 
+     void ref();

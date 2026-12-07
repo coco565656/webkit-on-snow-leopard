@@ -1,0 +1,451 @@
+diff --git a/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.h b/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.h
+index 647d872..de1b624 100644
+--- a/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.h
++++ b/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.h
+@@ -568,14 +568,14 @@ namespace JSC {
+             return emitNodeInTailPosition(nullptr, n);
+         }
+ 
+-        RegisterID* emitDefineClassElements(PropertyListNode* n, RegisterID* constructor, RegisterID* prototype, Vector<JSTextPosition>& instanceFieldLocations)
++        RegisterID* emitDefineClassElements(PropertyListNode* n, RegisterID* constructor, RegisterID* prototype, Vector<JSTextPosition>& instanceFieldLocations, Vector<JSTextPosition>& staticFieldLocations)
+         {
+             ASSERT(constructor->refCount() && prototype->refCount());
+             if (UNLIKELY(!m_vm.isSafeToRecurse()))
+                 return emitThrowExpressionTooDeepException();
+             if (UNLIKELY(n->needsDebugHook()))
+                 emitDebugHook(n);
+-            return n->emitBytecode(*this, constructor, prototype, &instanceFieldLocations);
++            return n->emitBytecode(*this, constructor, prototype, &instanceFieldLocations, &staticFieldLocations);
+         }
+ 
+         RegisterID* emitNodeForProperty(RegisterID* dst, ExpressionNode* node)
+diff --git a/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp b/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp
+index eaa7cf0..bfca734 100644
+--- a/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp
++++ b/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp
+@@ -544,14 +544,13 @@ static inline void emitPutHomeObject(BytecodeGenerator& generator, RegisterID* f
+     generator.emitPutById(function, generator.propertyNames().builtinNames().homeObjectPrivateName(), homeObject);
+ }
+ 
+-RegisterID* PropertyListNode::emitBytecode(BytecodeGenerator& generator, RegisterID* dstOrConstructor, RegisterID* prototype, Vector<JSTextPosition>* instanceFieldLocations)
++RegisterID* PropertyListNode::emitBytecode(BytecodeGenerator& generator, RegisterID* dstOrConstructor, RegisterID* prototype, Vector<JSTextPosition>* instanceFieldLocations, Vector<JSTextPosition>* staticFieldLocations)
+ {
+     // Fast case: this loop just handles regular value properties.
+     PropertyListNode* p = this;
+     RegisterID* dst = nullptr;
+ 
+     // Fast case: this loop just handles regular value properties.
+-    Vector<JSTextPosition> staticFieldLocations;
+     for (; p && (p->m_node->m_type & PropertyNode::Constant); p = p->m_next) {
+         dst = p->m_node->isInstanceClassProperty() ? prototype : dstOrConstructor;
+ 
+@@ -565,7 +564,7 @@ RegisterID* PropertyListNode::emitBytecode(BytecodeGenerator& generator, Registe
+         }
+ 
+         if (p->isStaticClassField()) {
+-            staticFieldLocations.append(p->position());
++            staticFieldLocations->append(p->position());
+             continue;
+         }
+ 
+@@ -627,7 +626,7 @@ RegisterID* PropertyListNode::emitBytecode(BytecodeGenerator& generator, Registe
+             }
+ 
+             if (p->isStaticClassField()) {
+-                staticFieldLocations.append(p->position());
++                staticFieldLocations->append(p->position());
+                 continue;
+             }
+ 
+@@ -718,17 +717,6 @@ RegisterID* PropertyListNode::emitBytecode(BytecodeGenerator& generator, Registe
+         }
+     }
+ 
+-    if (!staticFieldLocations.isEmpty()) {
+-        RefPtr<RegisterID> staticFieldInitializer = generator.emitNewClassFieldInitializerFunction(generator.newTemporary(), WTFMove(staticFieldLocations), false /*FIXME: is the class heritage even needed here?*/);
+-        // FIXME: Skip this if the initializer function isn't going to need a home object (no eval or super properties)
+-        // https://bugs.webkit.org/show_bug.cgi?id=196867
+-        emitPutHomeObject(generator, staticFieldInitializer.get(), dstOrConstructor);
+-
+-        CallArguments args(generator, nullptr);
+-        generator.move(args.thisRegister(), dstOrConstructor);
+-        generator.emitCall(generator.newTemporary(), staticFieldInitializer.get(), NoExpectedFunction, args, position(), position(), position(), DebuggableCall::No);
+-    }
+-
+     return dstOrConstructor;
+ }
+ 
+@@ -1031,6 +1019,17 @@ RegisterID* FunctionCallValueNode::emitBytecode(BytecodeGenerator& generator, Re
+ 
+ // ------------------------------ FunctionCallResolveNode ----------------------------------
+ 
++RegisterID* StaticBlockFunctionCallNode::emitBytecode(BytecodeGenerator& generator, RegisterID* dst)
++{
++    RefPtr<RegisterID> homeObject = emitHomeObjectForCallee(generator);
++    RefPtr<RegisterID> function = generator.emitNode(m_function);
++    emitPutHomeObject(generator, function.get(), homeObject.get());
++    CallArguments arguments(generator, nullptr);
++    generator.move(arguments.thisRegister(), generator.thisRegister());
++    return generator.emitCall(generator.finalDestination(dst), function.get(), NoExpectedFunction, arguments,
++        divot(), divotStart(), divotEnd(), DebuggableCall::No);
++}
++
+ RegisterID* FunctionCallResolveNode::emitBytecode(BytecodeGenerator& generator, RegisterID* dst)
+ {
+     if (!ASSERT_ENABLED) {
+@@ -4751,9 +4750,10 @@ RegisterID* ClassExprNode::emitBytecode(BytecodeGenerator& generator, RegisterID
+     RefPtr<RegisterID> prototypeNameRegister = generator.emitLoad(nullptr, propertyNames.prototype);
+     generator.emitCallDefineProperty(constructor.get(), prototypeNameRegister.get(), prototype.get(), nullptr, nullptr, 0, m_position);
+ 
++    Vector<JSTextPosition> staticFieldLocations;
+     if (m_classElements) {
+         Vector<JSTextPosition> instanceFieldLocations;
+-        generator.emitDefineClassElements(m_classElements, constructor.get(), prototype.get(), instanceFieldLocations);
++        generator.emitDefineClassElements(m_classElements, constructor.get(), prototype.get(), instanceFieldLocations, staticFieldLocations);
+         if (!instanceFieldLocations.isEmpty()) {
+             RefPtr<RegisterID> instanceFieldInitializer = generator.emitNewClassFieldInitializerFunction(generator.newTemporary(), WTFMove(instanceFieldLocations), m_classHeritage);
+ 
+@@ -4765,16 +4765,27 @@ RegisterID* ClassExprNode::emitBytecode(BytecodeGenerator& generator, RegisterID
+         }
+     }
+ 
+-    if (m_needsLexicalScope) {
+-        if (!m_name.isNull()) {
+-            Variable classNameVar = generator.variable(m_name);
+-            RELEASE_ASSERT(classNameVar.isResolved());
+-            RefPtr<RegisterID> scope = generator.emitResolveScope(nullptr, classNameVar);
+-            generator.emitPutToScope(scope.get(), classNameVar, constructor.get(), ThrowIfNotFound, InitializationMode::Initialization);
+-        }
+-        generator.popLexicalScope(this);
++    if (m_needsLexicalScope && !m_name.isNull()) {
++        Variable classNameVar = generator.variable(m_name);
++        RELEASE_ASSERT(classNameVar.isResolved());
++        RefPtr<RegisterID> scope = generator.emitResolveScope(nullptr, classNameVar);
++        generator.emitPutToScope(scope.get(), classNameVar, constructor.get(), ThrowIfNotFound, InitializationMode::Initialization);
+     }
+ 
++    if (!staticFieldLocations.isEmpty()) {
++        RefPtr<RegisterID> staticFieldInitializer = generator.emitNewClassFieldInitializerFunction(generator.newTemporary(), WTFMove(staticFieldLocations), false);
++        // FIXME: Skip this if the initializer function isn't going to need a home object (no eval or super properties)
++        // https://bugs.webkit.org/show_bug.cgi?id=196867
++        emitPutHomeObject(generator, staticFieldInitializer.get(), constructor.get());
++
++        CallArguments args(generator, nullptr);
++        generator.move(args.thisRegister(), constructor.get());
++        generator.emitCall(generator.newTemporary(), staticFieldInitializer.get(), NoExpectedFunction, args, position(), position(), position(), DebuggableCall::No);
++    }
++
++    if (m_needsLexicalScope)
++        generator.popLexicalScope(this);
++
+     return generator.move(generator.finalDestination(dst, constructor.get()), constructor.get());
+ }
+ 
+diff --git a/Source/JavaScriptCore/parser/ASTBuilder.h b/Source/JavaScriptCore/parser/ASTBuilder.h
+index 10a1453..aaf6972 100644
+--- a/Source/JavaScriptCore/parser/ASTBuilder.h
++++ b/Source/JavaScriptCore/parser/ASTBuilder.h
+@@ -129,6 +129,10 @@ public:
+     static constexpr OptionSet<LexerFlags> DontBuildStrings = { };
+ 
+     ExpressionNode* makeBinaryNode(const JSTokenLocation&, int token, std::pair<ExpressionNode*, BinaryOpInfo>, std::pair<ExpressionNode*, BinaryOpInfo>);
++    ExpressionNode* makeStaticBlockFunctionCallNode(const JSTokenLocation& location, ExpressionNode* function, const JSTextPosition& divot, const JSTextPosition& start, const JSTextPosition& end)
++    {
++        return new (m_parserArena) StaticBlockFunctionCallNode(location, function, divot, start, end);
++    }
+     ExpressionNode* makeFunctionCallNode(const JSTokenLocation&, ExpressionNode* func, bool previousBaseWasSuper, ArgumentsNode* args, const JSTextPosition& divotStart, const JSTextPosition& divot, const JSTextPosition& divotEnd, size_t callOrApplyChildDepth, bool isOptionalCall);
+ 
+     JSC::SourceElements* createSourceElements() { return new (m_parserArena) JSC::SourceElements(); }
+diff --git a/Source/JavaScriptCore/parser/NodeConstructors.h b/Source/JavaScriptCore/parser/NodeConstructors.h
+index 2ceec38..949c5b6 100644
+--- a/Source/JavaScriptCore/parser/NodeConstructors.h
++++ b/Source/JavaScriptCore/parser/NodeConstructors.h
+@@ -400,6 +400,13 @@ namespace JSC {
+         ASSERT(divot.offset >= divotStart.offset);
+     }
+ 
++    inline StaticBlockFunctionCallNode::StaticBlockFunctionCallNode(const JSTokenLocation& location, ExpressionNode* function, const JSTextPosition& divot, const JSTextPosition& start, const JSTextPosition& end)
++        : ExpressionNode(location)
++        , ThrowableExpressionData(divot, start, end)
++        , m_function(function)
++    {
++    }
++
+     inline FunctionCallResolveNode::FunctionCallResolveNode(const JSTokenLocation& location, const Identifier& ident, ArgumentsNode* args, const JSTextPosition& divot, const JSTextPosition& divotStart, const JSTextPosition& divotEnd)
+         : ExpressionNode(location)
+         , ThrowableExpressionData(divot, divotStart, divotEnd)
+diff --git a/Source/JavaScriptCore/parser/Nodes.h b/Source/JavaScriptCore/parser/Nodes.h
+index 74f20b6..9eb7aa0 100644
+--- a/Source/JavaScriptCore/parser/Nodes.h
++++ b/Source/JavaScriptCore/parser/Nodes.h
+@@ -780,12 +780,12 @@ namespace JSC {
+ 
+         static bool shouldCreateLexicalScopeForClass(PropertyListNode*);
+ 
+-        RegisterID* emitBytecode(BytecodeGenerator&, RegisterID*, RegisterID*, Vector<JSTextPosition>*);
++        RegisterID* emitBytecode(BytecodeGenerator&, RegisterID*, RegisterID*, Vector<JSTextPosition>*, Vector<JSTextPosition>*);
+ 
+     private:
+         RegisterID* emitBytecode(BytecodeGenerator& generator, RegisterID* dst = nullptr) final
+         {
+-            return emitBytecode(generator, dst, nullptr, nullptr);
++            return emitBytecode(generator, dst, nullptr, nullptr, nullptr);
+         }
+         void emitPutConstantProperty(BytecodeGenerator&, RegisterID*, PropertyNode&);
+         void emitSaveComputedFieldName(BytecodeGenerator&, PropertyNode&);
+@@ -925,6 +925,16 @@ namespace JSC {
+         ArgumentsNode* m_args;
+     };
+ 
++    class StaticBlockFunctionCallNode final : public ExpressionNode, public ThrowableExpressionData {
++    public:
++        StaticBlockFunctionCallNode(const JSTokenLocation&, ExpressionNode*, const JSTextPosition&, const JSTextPosition&, const JSTextPosition&);
++
++    private:
++        RegisterID* emitBytecode(BytecodeGenerator&, RegisterID* = nullptr) final;
++        bool isFunctionCall() const final { return true; }
++        ExpressionNode* m_function;
++    };
++
+     class FunctionCallResolveNode final : public ExpressionNode, public ThrowableExpressionData {
+     public:
+         FunctionCallResolveNode(const JSTokenLocation&, const Identifier&, ArgumentsNode*, const JSTextPosition& divot, const JSTextPosition& divotStart, const JSTextPosition& divotEnd);
+diff --git a/Source/JavaScriptCore/parser/Parser.cpp b/Source/JavaScriptCore/parser/Parser.cpp
+index 67f8973..3d652d2 100644
+--- a/Source/JavaScriptCore/parser/Parser.cpp
++++ b/Source/JavaScriptCore/parser/Parser.cpp
+@@ -1600,6 +1600,7 @@ template <class TreeBuilder> TreeStatement Parser<LexerType>::parseReturnStateme
+     ASSERT(match(RETURN));
+     JSTokenLocation location(tokenLocation());
+     semanticFailIfFalse(currentScope()->isFunction(), "Return statements are only valid inside functions");
++    semanticFailIfTrue(currentFunctionScope()->isClassStaticBlock(), "Return statements are not allowed in class static blocks");
+     JSTextPosition start = tokenStartPosition();
+     JSTextPosition end = tokenEndPosition();
+     next();
+@@ -2153,6 +2154,7 @@ static const char* stringArticleForFunctionMode(SourceParseMode mode)
+     case SourceParseMode::GetterMode:
+     case SourceParseMode::SetterMode:
+     case SourceParseMode::NormalFunctionMode:
++    case SourceParseMode::ClassStaticBlockMode:
+     case SourceParseMode::MethodMode:
+     case SourceParseMode::GeneratorBodyMode:
+     case SourceParseMode::GeneratorWrapperFunctionMode:
+@@ -2190,6 +2192,8 @@ static const char* stringForFunctionMode(SourceParseMode mode)
+         return "function";
+     case SourceParseMode::MethodMode:
+         return "method";
++    case SourceParseMode::ClassStaticBlockMode:
++        return "class static block";
+     case SourceParseMode::GeneratorBodyMode:
+         return "generator";
+     case SourceParseMode::GeneratorWrapperFunctionMode:
+@@ -2225,6 +2229,10 @@ template <typename LexerType> template <class TreeBuilder, class FunctionInfoTyp
+ {
+     RELEASE_ASSERT(!(SourceParseModeSet(SourceParseMode::ProgramMode, SourceParseMode::ModuleAnalyzeMode, SourceParseMode::ModuleEvaluateMode).contains(mode)));
+     TreeFormalParameterList parameterList = context.createFormalParameterList();
++    if (mode == SourceParseMode::ClassStaticBlockMode) {
++        functionInfo.parameterCount = 0;
++        return parameterList;
++    }
+     SetForScope<FunctionParsePhase> functionParsePhasePoisoner(m_parserState.functionParsePhase, FunctionParsePhase::Parameters);
+     
+     if (UNLIKELY((SourceParseModeSet(SourceParseMode::ArrowFunctionMode, SourceParseMode::AsyncArrowFunctionMode).contains(mode)))) {
+@@ -2897,6 +2905,20 @@ template <class TreeBuilder> TreeClassExpression Parser<LexerType>::parseClass(T
+             if (match(OPENPAREN) || match(SEMICOLON) || match(EQUAL)) {
+                 // Reparse "static()" as a method or "static" as a class field.
+                 restoreSavePoint(context, savePoint);
++            } else if (match(OPENBRACE)) {
++                ParserFunctionInfo<TreeBuilder> block;
++                block.name = &m_vm.propertyNames->nullIdentifier;
++                failIfFalse(parseFunctionInfo(context, FunctionNameRequirements::Unnamed, SourceParseMode::ClassStaticBlockMode,
++                    false, ConstructorKind::None, SuperBinding::Needed, tokenStart(), block, FunctionDefinitionType::Method),
++                    "Cannot parse class static block");
++                // The offsets are reparsed in the static initializer in source order.
++                TreeProperty property = context.createProperty(&m_vm.propertyNames->nullIdentifier, 0, type,
++                    PropertyNode::Unknown, true, SuperBinding::NotNeeded, InferName::Disallowed, ClassElementTag::Static);
++                if (classElementsTail)
++                    classElementsTail = context.createPropertyList(methodLocation, property, classElementsTail);
++                else
++                    classElements = classElementsTail = context.createPropertyList(methodLocation, property);
++                continue;
+             } else
+                 tag = ClassElementTag::Static;
+         }
+@@ -3082,6 +3104,20 @@ template <class TreeBuilder> TreeSourceElements Parser<LexerType>::parseClassFie
+             ident = m_token.m_data.ident;
+             ASSERT(ident);
+             next();
++            if (match(OPENBRACE)) {
++                auto start = tokenStartPosition();
++                auto blockLocation = tokenLocation();
++                ParserFunctionInfo<TreeBuilder> block;
++                block.name = &m_vm.propertyNames->nullIdentifier;
++                failIfFalse(parseFunctionInfo(context, FunctionNameRequirements::Unnamed, SourceParseMode::ClassStaticBlockMode,
++                    false, ConstructorKind::None, SuperBinding::Needed, tokenStart(), block, FunctionDefinitionType::Method),
++                    "Cannot parse class static block");
++                auto end = lastTokenEndPosition();
++                auto function = context.createFunctionExpr(blockLocation, block);
++                auto call = context.makeStaticBlockFunctionCallNode(blockLocation, function, end, start, end);
++                context.appendStatement(sourceElements, context.createExprStatement(blockLocation, call, start, end.line));
++                continue;
++            }
+             if (match(SEMICOLON) || match (EQUAL) || match(CLOSEBRACE) || m_lexer->hasLineTerminatorBeforeToken())
+                 goto validField;
+             if (!nextComputedFieldID)
+@@ -4635,6 +4671,7 @@ template <class TreeBuilder> TreeExpression Parser<LexerType>::parsePrimaryExpre
+         return context.createThisExpr(location);
+     }
+     case AWAIT:
++        semanticFailIfTrue(currentFunctionScope()->isClassStaticBlock(), "Cannot use 'await' in a class static block");
+         if (m_parserState.functionParsePhase == FunctionParsePhase::Parameters)
+             semanticFailIfFalse(m_parserState.allowAwait, "Cannot use 'await' within a parameter default expression");
+         else if (currentFunctionScope()->isAsyncFunctionBoundary())
+@@ -4662,6 +4699,8 @@ template <class TreeBuilder> TreeExpression Parser<LexerType>::parsePrimaryExpre
+     identifierExpression:
+         JSTextPosition start = tokenStartPosition();
+         const Identifier* ident = m_token.m_data.ident;
++        semanticFailIfTrue(*ident == m_vm.propertyNames->arguments && isWithinClassStaticBlockForArguments(),
++            "Cannot reference 'arguments' in a class static block");
+         if (UNLIKELY(currentScope()->evalContextType() == EvalContextType::InstanceFieldEvalContext))
+             failIfTrue(*ident == m_vm.propertyNames->arguments, "arguments is not valid in this context");
+         JSTokenLocation location(tokenLocation());
+diff --git a/Source/JavaScriptCore/parser/Parser.h b/Source/JavaScriptCore/parser/Parser.h
+index 1f0c3d0..7ebb712 100644
+--- a/Source/JavaScriptCore/parser/Parser.h
++++ b/Source/JavaScriptCore/parser/Parser.h
+@@ -230,6 +230,7 @@ public:
+ 
+     void setSourceParseMode(SourceParseMode mode)
+     {
++        m_isClassStaticBlock = mode == SourceParseMode::ClassStaticBlockMode;
+         switch (mode) {
+         case SourceParseMode::AsyncGeneratorBodyMode:
+             setIsAsyncGeneratorFunctionBody();
+@@ -261,6 +262,7 @@ public:
+         case SourceParseMode::SetterMode:
+         case SourceParseMode::MethodMode:
+         case SourceParseMode::ClassFieldInitializerMode:
++        case SourceParseMode::ClassStaticBlockMode:
+             setIsFunction();
+             break;
+ 
+@@ -286,6 +288,7 @@ public:
+ 
+     bool isFunction() const { return m_isFunction; }
+     bool isFunctionBoundary() const { return m_isFunctionBoundary; }
++    bool isClassStaticBlock() const { return m_isClassStaticBlock; }
+     bool isGenerator() const { return m_isGenerator; }
+     bool isGeneratorBoundary() const { return m_isGeneratorBoundary; }
+     bool isAsyncFunction() const { return m_isAsyncFunction; }
+@@ -826,6 +829,7 @@ private:
+     bool m_isFunction;
+     bool m_isGenerator;
+     bool m_isGeneratorBoundary;
++    bool m_isClassStaticBlock { false };
+     bool m_isArrowFunction;
+     bool m_isArrowFunctionBoundary;
+     bool m_isAsyncFunction;
+@@ -1747,9 +1751,22 @@ private:
+         return token.m_type == LET && strictMode();
+     }
+ 
++    bool isWithinClassStaticBlockForArguments()
++    {
++        unsigned index = m_scopeStack.size();
++        while (index) {
++            auto& scope = m_scopeStack[--index];
++            if (scope.isClassStaticBlock())
++                return true;
++            if (scope.isFunctionBoundary() && !scope.isArrowFunctionBoundary())
++                return false;
++        }
++        return false;
++    }
++
+     bool isDisallowedIdentifierAwait(const JSToken& token)
+     {
+-        return token.m_type == AWAIT && (!m_parserState.allowAwait || currentScope()->isAsyncFunctionBoundary() || m_scriptMode == JSParserScriptMode::Module);
++        return token.m_type == AWAIT && (!m_parserState.allowAwait || currentScope()->isAsyncFunctionBoundary() || currentFunctionScope()->isClassStaticBlock() || m_scriptMode == JSParserScriptMode::Module);
+     }
+ 
+     bool isDisallowedIdentifierYield(const JSToken& token)
+@@ -1782,6 +1799,8 @@ private:
+ 
+     const char* disallowedIdentifierAwaitReason()
+     {
++        if (currentFunctionScope()->isClassStaticBlock())
++            return "in a class static block";
+         if (!m_parserState.allowAwait || currentScope()->isAsyncFunctionBoundary())
+             return "in an async function";
+         if (m_scriptMode == JSParserScriptMode::Module)
+diff --git a/Source/JavaScriptCore/parser/ParserModes.h b/Source/JavaScriptCore/parser/ParserModes.h
+index 4153067..8e4385d 100644
+--- a/Source/JavaScriptCore/parser/ParserModes.h
++++ b/Source/JavaScriptCore/parser/ParserModes.h
+@@ -67,6 +67,7 @@ enum class SourceParseMode : uint8_t {
+     AsyncGeneratorWrapperMethodMode   = 17,
+     GeneratorWrapperMethodMode        = 18,
+     ClassFieldInitializerMode         = 19,
++    ClassStaticBlockMode              = 20,
+ };
+ 
+ class SourceParseModeSet { 
+@@ -116,7 +117,8 @@ ALWAYS_INLINE bool isFunctionParseMode(SourceParseMode parseMode)
+         SourceParseMode::AsyncGeneratorBodyMode,
+         SourceParseMode::AsyncGeneratorWrapperFunctionMode,
+         SourceParseMode::AsyncGeneratorWrapperMethodMode,
+-        SourceParseMode::ClassFieldInitializerMode).contains(parseMode);
++        SourceParseMode::ClassFieldInitializerMode,
++        SourceParseMode::ClassStaticBlockMode).contains(parseMode);
+ } 
+ 
+ ALWAYS_INLINE bool isAsyncFunctionParseMode(SourceParseMode parseMode) 
+@@ -204,7 +206,8 @@ ALWAYS_INLINE bool isMethodParseMode(SourceParseMode parseMode)
+         SourceParseMode::SetterMode,
+         SourceParseMode::MethodMode,
+         SourceParseMode::AsyncMethodMode,
+-        SourceParseMode::AsyncGeneratorWrapperMethodMode).contains(parseMode);
++        SourceParseMode::AsyncGeneratorWrapperMethodMode,
++        SourceParseMode::ClassStaticBlockMode).contains(parseMode);
+ }
+ 
+ ALWAYS_INLINE bool isGeneratorOrAsyncFunctionBodyParseMode(SourceParseMode parseMode)
+diff --git a/Source/JavaScriptCore/parser/SyntaxChecker.h b/Source/JavaScriptCore/parser/SyntaxChecker.h
+index aab0b74..6f7447d 100644
+--- a/Source/JavaScriptCore/parser/SyntaxChecker.h
++++ b/Source/JavaScriptCore/parser/SyntaxChecker.h
+@@ -193,6 +193,10 @@ public:
+     ExpressionType createYield(const JSTokenLocation&, ExpressionType, bool, int, int, int) { return YieldExpr; }
+     ExpressionType createAwait(const JSTokenLocation&, ExpressionType, int, int, int) { return AwaitExpr; }
+     ClassExpression createClassExpr(const JSTokenLocation&, const ParserClassInfo<SyntaxChecker>&, VariableEnvironment&, ExpressionType, ExpressionType, PropertyList) { return ClassExpr; }
++    ExpressionType makeStaticBlockFunctionCallNode(const JSTokenLocation&, ExpressionType, const JSTextPosition&, const JSTextPosition&, const JSTextPosition&)
++    {
++        return FunctionExpr;
++    }
+     ExpressionType createFunctionExpr(const JSTokenLocation&, const ParserFunctionInfo<SyntaxChecker>&) { return FunctionExpr; }
+     ExpressionType createGeneratorFunctionBody(const JSTokenLocation&, const ParserFunctionInfo<SyntaxChecker>&, const Identifier&) { return FunctionExpr; }
+     ExpressionType createAsyncFunctionBody(const JSTokenLocation&, const ParserFunctionInfo<SyntaxChecker>&) { return FunctionExpr; }
+diff --git a/Source/JavaScriptCore/runtime/FunctionPrototype.cpp b/Source/JavaScriptCore/runtime/FunctionPrototype.cpp
+index 000bb71..8341d3e 100644
+--- a/Source/JavaScriptCore/runtime/FunctionPrototype.cpp
++++ b/Source/JavaScriptCore/runtime/FunctionPrototype.cpp
+@@ -110,6 +110,7 @@ EncodedJSValue JSC_HOST_CALL functionProtoFuncToString(JSGlobalObject* globalObj
+ 
+         case SourceParseMode::ArrowFunctionMode:
+         case SourceParseMode::ClassFieldInitializerMode:
++        case SourceParseMode::ClassStaticBlockMode:
+             functionHeader = "";
+             break;
+ 
+diff --git a/Source/JavaScriptCore/runtime/JSFunction.cpp b/Source/JavaScriptCore/runtime/JSFunction.cpp
+index 87d2d29..891780e 100644
+--- a/Source/JavaScriptCore/runtime/JSFunction.cpp
++++ b/Source/JavaScriptCore/runtime/JSFunction.cpp
+@@ -427,6 +427,7 @@ EncodedJSValue JSFunction::callerGetter(JSGlobalObject* globalObject, EncodedJSV
+     case SourceParseMode::AsyncGeneratorWrapperMethodMode:
+     case SourceParseMode::GeneratorWrapperMethodMode:
+     case SourceParseMode::ClassFieldInitializerMode:
++    case SourceParseMode::ClassStaticBlockMode:
+         if (!function->jsExecutable()->isInStrictContext())
+             return JSValue::encode(caller);
+         return JSValue::encode(throwTypeError(globalObject, scope, "Function.caller used to retrieve strict caller"_s));

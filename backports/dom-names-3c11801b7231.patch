@@ -1,0 +1,1855 @@
+From 3c11801b7231c6d98ed1419ed17497da12474002 Mon Sep 17 00:00:00 2001
+From: "Michael[tm] Smith" <mike@w3.org>
+Date: Sun, 8 Mar 2026 06:22:15 -0700
+Subject: [PATCH] Allow more characters in element/attribute names and prefixes
+ https://bugs.webkit.org/show_bug.cgi?id=241419
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Reviewed by Darin Adler.
+
+Implement relaxed name-validation rules per whatwg/dom#1079, whatwg/html#7991,
+and whatwg/html#11453. This aligns DOM API name behavior with HTML parser behavior —
+which has always allowed a wider range of characters in element and attribute names.
+
+New validation functions in NameValidation.h/cpp:
+
+- isValidElementName(): For createElement — allows [A-Za-z] start followed by
+  any char except null/whitespace/>//, or [:_>=0x80] start with restricted continuation
+- isValidAttributeName(): For setAttribute/toggleAttribute/createAttribute —
+  no null, whitespace, /, >, or =
+- isValidNamespacePrefix(): For *NS methods — no null, whitespace, /, or >
+- isValidDoctypeName(): For createDocumentType — no null, whitespace, or >
+- isValidXMLName(): Preserves old XML Name production for createProcessingInstruction
+
+* LayoutTests/fast/dom/dataset-expected.txt:
+* LayoutTests/fast/dom/dataset-xhtml-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/dom/nodes/DOMImplementation-createDocument-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/dom/nodes/DOMImplementation-createDocument.html:
+* LayoutTests/imported/w3c/web-platform-tests/dom/nodes/DOMImplementation-createDocumentType-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createAttribute-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createElement-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createElementNS-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createElementNS.html:
+* LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createElementNS.js:
+* LayoutTests/imported/w3c/web-platform-tests/dom/nodes/attributes-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/dom/nodes/name-validation-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/html/dom/elements/global-attributes/dataset-set-expected.txt:
+* LayoutTests/platform/glib/http/tests/misc/acid3-expected.txt:
+* LayoutTests/platform/mac/http/tests/misc/acid3-expected.txt:
+* Source/WebCore/Headers.cmake:
+* Source/WebCore/Sources.txt:
+* Source/WebCore/WebCore.xcodeproj/project.pbxproj:
+* Source/WebCore/dom/DOMImplementation.cpp:
+(WebCore::DOMImplementation::createDocumentType):
+* Source/WebCore/dom/Document.cpp:
+(WebCore::createHTMLElementWithNameValidation):
+(WebCore::Document::createElementForBindings):
+(WebCore::Document::createProcessingInstruction):
+(WebCore::Document::createElementNS):
+(WebCore::Document::createAttribute):
+(WebCore::Document::createAttributeNS):
+(WebCore::isValidNameStart): Deleted.
+(WebCore::isValidNamePart): Deleted.
+(WebCore::isValidHTMLElementName):
+(WebCore::Document::hasValidNamespaceForElements): Deleted.
+(WebCore::Document::hasValidNamespaceForAttributes): Deleted.
+(WebCore::isValidNameNonASCII): Deleted.
+(WebCore::isValidNameASCII): Deleted.
+(WebCore::isValidNameASCIIWithoutColon): Deleted.
+(WebCore::Document::isValidName): Deleted.
+(WebCore::Document::parseQualifiedName): Deleted.
+* Source/WebCore/dom/Document.h:
+* Source/WebCore/dom/Element.cpp:
+(WebCore::Element::toggleAttribute):
+(WebCore::Element::setAttribute):
+(WebCore::Element::setAttributeNS):
+(WebCore::Element::parseAttributeName):
+* Source/WebCore/dom/Element.h:
+* Source/WebCore/dom/NameValidation.cpp: Added.
+(WebCore::NameValidation::isInvalidAttributeNameCharacter):
+(WebCore::NameValidation::isInvalidElementNameCharacterAfterAlphaStart):
+(WebCore::NameValidation::isValidElementNameContinuationCharacter):
+(WebCore::NameValidation::isInvalidNamespacePrefixCharacter):
+(WebCore::NameValidation::isInvalidDoctypeNameCharacter):
+(WebCore::NameValidation::isValidElementName):
+(WebCore::NameValidation::isValidAttributeName):
+(WebCore::NameValidation::isValidNamespacePrefix):
+(WebCore::NameValidation::isValidDoctypeName):
+(WebCore::NameValidation::isValidASCIIXMLName):
+(WebCore::NameValidation::isValidXMLNameStart):
+(WebCore::NameValidation::isValidXMLNamePart):
+(WebCore::NameValidation::isValidXMLName):
+(WebCore::NameValidation::parseQualifiedNameToPair):
+(WebCore::NameValidation::parseQualifiedElementName):
+(WebCore::NameValidation::parseQualifiedAttributeName):
+(WebCore::NameValidation::hasValidNamespaceForElements):
+(WebCore::NameValidation::hasValidNamespaceForAttributes):
+* Source/WebCore/dom/NameValidation.h: Added.
+* Source/WebCore/dom/Node.cpp:
+(WebCore::Node::checkSetPrefix):
+* Source/WebCore/dom/ProcessingInstruction.cpp:
+* Source/WebCore/editing/EditorCommand.cpp:
+(WebCore::executeFormatBlock):
+* Source/WebCore/svg/animation/SVGSMILElement.cpp:
+(WebCore::SVGSMILElement::constructAttributeName const):
+* Source/WebCore/xml/parser/XMLDocumentParserLibxml2.cpp:
+(WebCore::handleNamespaceAttributes):
+(WebCore::handleElementAttributes):
+
+Canonical link: https://commits.webkit.org/308884@main
+---
+ LayoutTests/fast/dom/dataset-expected.txt     |   2 +-
+ .../fast/dom/dataset-xhtml-expected.txt       |   2 +-
+ ...Implementation-createDocument-expected.txt |  96 ++++---
+ .../DOMImplementation-createDocument.html     |   2 +-
+ ...ementation-createDocumentType-expected.txt |  94 +++---
+ .../Document-createAttribute-expected.txt     |  28 +-
+ .../nodes/Document-createElement-expected.txt |  48 ++--
+ .../Document-createElementNS-expected.txt     | 108 +++----
+ .../dom/nodes/Document-createElementNS.html   |   8 +-
+ .../dom/nodes/Document-createElementNS.js     |   6 +-
+ .../dom/nodes/attributes-expected.txt         |   4 +-
+ .../dom/nodes/name-validation-expected.txt    |  10 +-
+ .../dataset-set-expected.txt                  |   2 +-
+ .../glib/http/tests/misc/acid3-expected.txt   |   7 +-
+ .../mac/http/tests/misc/acid3-expected.txt    |   7 +-
+ Source/WebCore/Headers.cmake                  |   1 +
+ Source/WebCore/Sources.txt                    |   1 +
+ .../WebCore/WebCore.xcodeproj/project.pbxproj |   6 +
+ Source/WebCore/dom/DOMImplementation.cpp      |   6 +-
+ Source/WebCore/dom/Document.cpp               | 203 +------------
+ Source/WebCore/dom/Document.h                 |  13 -
+ Source/WebCore/dom/Element.cpp                |  34 +--
+ Source/WebCore/dom/Element.h                  |   1 -
+ Source/WebCore/dom/NameValidation.cpp         | 269 ++++++++++++++++++
+ Source/WebCore/dom/NameValidation.h           |  64 +++++
+ Source/WebCore/dom/Node.cpp                   |   3 +-
+ Source/WebCore/dom/ProcessingInstruction.cpp  |   1 +
+ Source/WebCore/editing/EditorCommand.cpp      |   6 +-
+ .../WebCore/svg/animation/SVGSMILElement.cpp  |   3 +-
+ .../xml/parser/XMLDocumentParserLibxml2.cpp   |  19 +-
+ 30 files changed, 601 insertions(+), 453 deletions(-)
+ create mode 100644 Source/WebCore/dom/NameValidation.cpp
+ create mode 100644 Source/WebCore/dom/NameValidation.h
+
+diff --git a/LayoutTests/fast/dom/dataset-expected.txt b/LayoutTests/fast/dom/dataset-expected.txt
+index 7e1e96dedac4a..1de84659762e7 100644
+--- a/LayoutTests/fast/dom/dataset-expected.txt
++++ b/LayoutTests/fast/dom/dataset-expected.txt
+@@ -33,7 +33,7 @@ PASS testSet('à', 'data-à') is true
+ PASS testSet('foo豈', 'data-foo豈') is true
+ 
+ PASS testSet('-foo', 'dummy') threw exception SyntaxError: The string did not match the expected pattern..
+-PASS testSet('foo ', 'dummy') threw exception InvalidCharacterError: Invalid qualified name: 'data-foo '.
++PASS testSet('foo ', 'dummy') threw exception InvalidCharacterError: Invalid attribute name: 'data-foo '.
+ 
+ PASS testDelete('data-foo', 'foo') is true
+ PASS testDelete('data-foo-bar', 'fooBar') is true
+diff --git a/LayoutTests/fast/dom/dataset-xhtml-expected.txt b/LayoutTests/fast/dom/dataset-xhtml-expected.txt
+index febb5240ecb09..02d1921cd5189 100644
+--- a/LayoutTests/fast/dom/dataset-xhtml-expected.txt
++++ b/LayoutTests/fast/dom/dataset-xhtml-expected.txt
+@@ -24,7 +24,7 @@ PASS testSet('à', 'data-à') is true
+ PASS testSet('foo豈', 'data-foo豈') is true
+ 
+ PASS testSet('-foo', 'dummy') threw exception SyntaxError: The string did not match the expected pattern..
+-PASS testSet('foo ', 'dummy') threw exception InvalidCharacterError: Invalid qualified name: 'data-foo '.
++PASS testSet('foo ', 'dummy') threw exception InvalidCharacterError: Invalid attribute name: 'data-foo '.
+ 
+ PASS testDelete('data-foo', 'foo') is true
+ PASS testDelete('data-foo-bar', 'fooBar') is true
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/DOMImplementation-createDocument-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/DOMImplementation-createDocument-expected.txt
+index 0d285f2053e47..e1d9103304c38 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/DOMImplementation-createDocument-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/DOMImplementation-createDocument-expected.txt
+@@ -19,31 +19,31 @@ PASS createDocument test: characterSet aliases for null,"foo1",null
+ PASS createDocument test: null,"ெfoo",null,null
+ PASS createDocument test: metadata for null,"ெfoo",null
+ PASS createDocument test: characterSet aliases for null,"ெfoo",null
+-FAIL createDocument test: null,";foo",null,null Invalid qualified name start in ';foo'
+-FAIL createDocument test: metadata for null,";foo",null Invalid qualified name start in ';foo'
+-FAIL createDocument test: characterSet aliases for null,";foo",null Invalid qualified name start in ';foo'
++PASS createDocument test: null,";foo",null,null
++PASS createDocument test: metadata for null,";foo",null
++PASS createDocument test: characterSet aliases for null,";foo",null
+ PASS createDocument test: null,"}foo",null,"INVALID_CHARACTER_ERR"
+-FAIL createDocument test: null,"f}oo",null,null Invalid qualified name part in 'f}oo'
+-FAIL createDocument test: metadata for null,"f}oo",null Invalid qualified name part in 'f}oo'
+-FAIL createDocument test: characterSet aliases for null,"f}oo",null Invalid qualified name part in 'f}oo'
+-FAIL createDocument test: null,"foo}",null,null Invalid qualified name part in 'foo}'
+-FAIL createDocument test: metadata for null,"foo}",null Invalid qualified name part in 'foo}'
+-FAIL createDocument test: characterSet aliases for null,"foo}",null Invalid qualified name part in 'foo}'
+-FAIL createDocument test: null,"\ufffffoo",null,null Invalid qualified name start in '￿foo'
+-FAIL createDocument test: metadata for null,"\ufffffoo",null Invalid qualified name start in '￿foo'
+-FAIL createDocument test: characterSet aliases for null,"\ufffffoo",null Invalid qualified name start in '￿foo'
+-FAIL createDocument test: null,"f\uffffoo",null,null Invalid qualified name part in 'f￿oo'
+-FAIL createDocument test: metadata for null,"f\uffffoo",null Invalid qualified name part in 'f￿oo'
+-FAIL createDocument test: characterSet aliases for null,"f\uffffoo",null Invalid qualified name part in 'f￿oo'
+-FAIL createDocument test: null,"foo\uffff",null,null Invalid qualified name part in 'foo￿'
+-FAIL createDocument test: metadata for null,"foo\uffff",null Invalid qualified name part in 'foo￿'
+-FAIL createDocument test: characterSet aliases for null,"foo\uffff",null Invalid qualified name part in 'foo￿'
++PASS createDocument test: null,"f}oo",null,null
++PASS createDocument test: metadata for null,"f}oo",null
++PASS createDocument test: characterSet aliases for null,"f}oo",null
++PASS createDocument test: null,"foo}",null,null
++PASS createDocument test: metadata for null,"foo}",null
++PASS createDocument test: characterSet aliases for null,"foo}",null
++PASS createDocument test: null,"\ufffffoo",null,null
++PASS createDocument test: metadata for null,"\ufffffoo",null
++PASS createDocument test: characterSet aliases for null,"\ufffffoo",null
++PASS createDocument test: null,"f\uffffoo",null,null
++PASS createDocument test: metadata for null,"f\uffffoo",null
++PASS createDocument test: characterSet aliases for null,"f\uffffoo",null
++PASS createDocument test: null,"foo\uffff",null,null
++PASS createDocument test: metadata for null,"foo\uffff",null
++PASS createDocument test: characterSet aliases for null,"foo\uffff",null
+ PASS createDocument test: null,"<foo",null,"INVALID_CHARACTER_ERR"
+ PASS createDocument test: null,"foo>",null,"INVALID_CHARACTER_ERR"
+ PASS createDocument test: null,"<foo>",null,"INVALID_CHARACTER_ERR"
+-FAIL createDocument test: null,"f<oo",null,null Invalid qualified name part in 'f<oo'
+-FAIL createDocument test: metadata for null,"f<oo",null Invalid qualified name part in 'f<oo'
+-FAIL createDocument test: characterSet aliases for null,"f<oo",null Invalid qualified name part in 'f<oo'
++PASS createDocument test: null,"f<oo",null,null
++PASS createDocument test: metadata for null,"f<oo",null
++PASS createDocument test: characterSet aliases for null,"f<oo",null
+ PASS createDocument test: null,"^^",null,"INVALID_CHARACTER_ERR"
+ PASS createDocument test: null,"fo o",null,"INVALID_CHARACTER_ERR"
+ PASS createDocument test: null,"-foo",null,"INVALID_CHARACTER_ERR"
+@@ -51,7 +51,7 @@ PASS createDocument test: null,".foo",null,"INVALID_CHARACTER_ERR"
+ PASS createDocument test: null,":foo",null,"INVALID_CHARACTER_ERR"
+ PASS createDocument test: null,"f:oo",null,"NAMESPACE_ERR"
+ PASS createDocument test: null,"foo:",null,"INVALID_CHARACTER_ERR"
+-FAIL createDocument test: null,"f:o:o",null,"NAMESPACE_ERR" assert_throws_dom: function "function() { document.implementation.createDocument(namespace, qualifiedName, doctype) }" threw object "InvalidCharacterError: Unexpected colon in qualified name 'f:o:o'" that is not a DOMException NAMESPACE_ERR: property "code" is equal to 5, expected 14
++PASS createDocument test: null,"f:o:o",null,"NAMESPACE_ERR"
+ PASS createDocument test: null,":",null,"INVALID_CHARACTER_ERR"
+ PASS createDocument test: null,"xml",null,null
+ PASS createDocument test: metadata for null,"xml",null
+@@ -89,7 +89,7 @@ PASS createDocument test: characterSet aliases for undefined,"foo1",null
+ PASS createDocument test: undefined,":foo",null,"INVALID_CHARACTER_ERR"
+ PASS createDocument test: undefined,"f:oo",null,"NAMESPACE_ERR"
+ PASS createDocument test: undefined,"foo:",null,"INVALID_CHARACTER_ERR"
+-PASS createDocument test: undefined,"f::oo",null,"INVALID_CHARACTER_ERR"
++PASS createDocument test: undefined,"f::oo",null,"NAMESPACE_ERR"
+ PASS createDocument test: undefined,"xml",null,null
+ PASS createDocument test: metadata for undefined,"xml",null
+ PASS createDocument test: characterSet aliases for undefined,"xml",null
+@@ -105,9 +105,9 @@ PASS createDocument test: metadata for "http://example.com/","foo",null
+ PASS createDocument test: characterSet aliases for "http://example.com/","foo",null
+ PASS createDocument test: "http://example.com/","1foo",null,"INVALID_CHARACTER_ERR"
+ PASS createDocument test: "http://example.com/","<foo>",null,"INVALID_CHARACTER_ERR"
+-FAIL createDocument test: "http://example.com/","fo<o",null,null Invalid qualified name part in 'fo<o'
+-FAIL createDocument test: metadata for "http://example.com/","fo<o",null Invalid qualified name part in 'fo<o'
+-FAIL createDocument test: characterSet aliases for "http://example.com/","fo<o",null Invalid qualified name part in 'fo<o'
++PASS createDocument test: "http://example.com/","fo<o",null,null
++PASS createDocument test: metadata for "http://example.com/","fo<o",null
++PASS createDocument test: characterSet aliases for "http://example.com/","fo<o",null
+ PASS createDocument test: "http://example.com/","-foo",null,"INVALID_CHARACTER_ERR"
+ PASS createDocument test: "http://example.com/",".foo",null,"INVALID_CHARACTER_ERR"
+ PASS createDocument test: "http://example.com/","f1oo",null,null
+@@ -120,36 +120,38 @@ PASS createDocument test: "http://example.com/",":foo",null,"INVALID_CHARACTER_E
+ PASS createDocument test: "http://example.com/","f:oo",null,null
+ PASS createDocument test: metadata for "http://example.com/","f:oo",null
+ PASS createDocument test: characterSet aliases for "http://example.com/","f:oo",null
+-FAIL createDocument test: "http://example.com/","f:o:o",null,null Unexpected colon in qualified name 'f:o:o'
+-FAIL createDocument test: metadata for "http://example.com/","f:o:o",null Unexpected colon in qualified name 'f:o:o'
+-FAIL createDocument test: characterSet aliases for "http://example.com/","f:o:o",null Unexpected colon in qualified name 'f:o:o'
++PASS createDocument test: "http://example.com/","f:o:o",null,null
++PASS createDocument test: metadata for "http://example.com/","f:o:o",null
++PASS createDocument test: characterSet aliases for "http://example.com/","f:o:o",null
+ PASS createDocument test: "http://example.com/","foo:",null,"INVALID_CHARACTER_ERR"
+-PASS createDocument test: "http://example.com/","f::oo",null,"INVALID_CHARACTER_ERR"
++PASS createDocument test: "http://example.com/","f::oo",null,null
++PASS createDocument test: metadata for "http://example.com/","f::oo",null
++PASS createDocument test: characterSet aliases for "http://example.com/","f::oo",null
+ PASS createDocument test: "http://example.com/","a:0",null,"INVALID_CHARACTER_ERR"
+-FAIL createDocument test: "http://example.com/","0:a",null,null Invalid qualified name start in '0:a'
+-FAIL createDocument test: metadata for "http://example.com/","0:a",null Invalid qualified name start in '0:a'
+-FAIL createDocument test: characterSet aliases for "http://example.com/","0:a",null Invalid qualified name start in '0:a'
++PASS createDocument test: "http://example.com/","0:a",null,null
++PASS createDocument test: metadata for "http://example.com/","0:a",null
++PASS createDocument test: characterSet aliases for "http://example.com/","0:a",null
+ PASS createDocument test: "http://example.com/","a:_",null,null
+ PASS createDocument test: metadata for "http://example.com/","a:_",null
+ PASS createDocument test: characterSet aliases for "http://example.com/","a:_",null
+ PASS createDocument test: "http://example.com/","a:ெ",null,null
+ PASS createDocument test: metadata for "http://example.com/","a:ெ",null
+ PASS createDocument test: characterSet aliases for "http://example.com/","a:ெ",null
+-FAIL createDocument test: "http://example.com/","a:;",null,null Invalid qualified name start in 'a:;'
+-FAIL createDocument test: metadata for "http://example.com/","a:;",null Invalid qualified name start in 'a:;'
+-FAIL createDocument test: characterSet aliases for "http://example.com/","a:;",null Invalid qualified name start in 'a:;'
+-FAIL createDocument test: "http://example.com/","a:̀",null,null Invalid qualified name start in 'a:̀'
+-FAIL createDocument test: metadata for "http://example.com/","a:̀",null Invalid qualified name start in 'a:̀'
+-FAIL createDocument test: characterSet aliases for "http://example.com/","a:̀",null Invalid qualified name start in 'a:̀'
++PASS createDocument test: "http://example.com/","a:;",null,null
++PASS createDocument test: metadata for "http://example.com/","a:;",null
++PASS createDocument test: characterSet aliases for "http://example.com/","a:;",null
++PASS createDocument test: "http://example.com/","a:̀",null,null
++PASS createDocument test: metadata for "http://example.com/","a:̀",null
++PASS createDocument test: characterSet aliases for "http://example.com/","a:̀",null
+ PASS createDocument test: "http://example.com/","ெ:a",null,null
+ PASS createDocument test: metadata for "http://example.com/","ெ:a",null
+ PASS createDocument test: characterSet aliases for "http://example.com/","ெ:a",null
+-FAIL createDocument test: "http://example.com/","̀:a",null,null Invalid qualified name start in '̀:a'
+-FAIL createDocument test: metadata for "http://example.com/","̀:a",null Invalid qualified name start in '̀:a'
+-FAIL createDocument test: characterSet aliases for "http://example.com/","̀:a",null Invalid qualified name start in '̀:a'
+-FAIL createDocument test: "http://example.com/",";:a",null,null Invalid qualified name start in ';:a'
+-FAIL createDocument test: metadata for "http://example.com/",";:a",null Invalid qualified name start in ';:a'
+-FAIL createDocument test: characterSet aliases for "http://example.com/",";:a",null Invalid qualified name start in ';:a'
++PASS createDocument test: "http://example.com/","̀:a",null,null
++PASS createDocument test: metadata for "http://example.com/","̀:a",null
++PASS createDocument test: characterSet aliases for "http://example.com/","̀:a",null
++PASS createDocument test: "http://example.com/",";:a",null,null
++PASS createDocument test: metadata for "http://example.com/",";:a",null
++PASS createDocument test: characterSet aliases for "http://example.com/",";:a",null
+ PASS createDocument test: "http://example.com/","a:aெ",null,null
+ PASS createDocument test: metadata for "http://example.com/","a:aெ",null
+ PASS createDocument test: characterSet aliases for "http://example.com/","a:aெ",null
+@@ -209,7 +211,9 @@ PASS createDocument test: characterSet aliases for "http://example.com/","XMLNS:
+ PASS createDocument test: "http://example.com/","xmlfoo:bar",null,null
+ PASS createDocument test: metadata for "http://example.com/","xmlfoo:bar",null
+ PASS createDocument test: characterSet aliases for "http://example.com/","xmlfoo:bar",null
+-PASS createDocument test: "http://example.com/","prefix::local",null,"INVALID_CHARACTER_ERR"
++PASS createDocument test: "http://example.com/","prefix::local",null,null
++PASS createDocument test: metadata for "http://example.com/","prefix::local",null
++PASS createDocument test: characterSet aliases for "http://example.com/","prefix::local",null
+ PASS createDocument test: "http://example.com/","namespaceURI:{",null,"INVALID_CHARACTER_ERR"
+ PASS createDocument test: "http://example.com/","namespaceURI:}",null,"INVALID_CHARACTER_ERR"
+ PASS createDocument test: "http://example.com/","namespaceURI:~",null,"INVALID_CHARACTER_ERR"
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/DOMImplementation-createDocument.html b/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/DOMImplementation-createDocument.html
+index 1efea6855fdf2..7dc29d8e7d9fe 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/DOMImplementation-createDocument.html
++++ b/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/DOMImplementation-createDocument.html
+@@ -116,7 +116,7 @@
+           var names = []
+           var firstColonIndex = qualified.indexOf(":")
+           if (firstColonIndex >= 0) {
+-            names = qualifiedName.split(":", 2);
++            names = [qualified.substring(0, firstColonIndex), qualified.substring(firstColonIndex + 1)];
+           } else {
+             names = [null, qualified]
+           }
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/DOMImplementation-createDocumentType-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/DOMImplementation-createDocumentType-expected.txt
+index 1c3162b5525da..bb68d8dada74d 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/DOMImplementation-createDocumentType-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/DOMImplementation-createDocumentType-expected.txt
+@@ -1,6 +1,6 @@
+ 
+ PASS DOMImplementation.createDocumentType(qualifiedName, publicId, systemId)
+-FAIL createDocumentType("", "", "") should work The string contains invalid characters.
++PASS createDocumentType("", "", "") should work
+ PASS createDocumentType("test:root", "1234", "") should work
+ PASS createDocumentType("test:root", "1234", "test") should work
+ PASS createDocumentType("test:root", "test", "") should work
+@@ -20,57 +20,57 @@ PASS createDocumentType("a.b:c", "", "") should work
+ PASS createDocumentType("a-b:c.j", "", "") should work
+ PASS createDocumentType("a-b:c", "", "") should work
+ PASS createDocumentType("foo", "", "") should work
+-FAIL createDocumentType("1foo", "", "") should work Invalid qualified name start in '1foo'
++PASS createDocumentType("1foo", "", "") should work
+ PASS createDocumentType("foo1", "", "") should work
+ PASS createDocumentType("f1oo", "", "") should work
+-FAIL createDocumentType("@foo", "", "") should work Invalid qualified name start in '@foo'
+-FAIL createDocumentType("foo@", "", "") should work Invalid qualified name part in 'foo@'
+-FAIL createDocumentType("f@oo", "", "") should work Invalid qualified name part in 'f@oo'
+-FAIL createDocumentType("edi:{", "", "") should work Invalid qualified name start in 'edi:{'
+-FAIL createDocumentType("edi:}", "", "") should work Invalid qualified name start in 'edi:}'
+-FAIL createDocumentType("edi:~", "", "") should work Invalid qualified name start in 'edi:~'
+-FAIL createDocumentType("edi:'", "", "") should work Invalid qualified name start in 'edi:''
+-FAIL createDocumentType("edi:!", "", "") should work Invalid qualified name start in 'edi:!'
+-FAIL createDocumentType("edi:@", "", "") should work Invalid qualified name start in 'edi:@'
+-FAIL createDocumentType("edi:#", "", "") should work Invalid qualified name start in 'edi:#'
+-FAIL createDocumentType("edi:$", "", "") should work Invalid qualified name start in 'edi:$'
+-FAIL createDocumentType("edi:%", "", "") should work Invalid qualified name start in 'edi:%'
+-FAIL createDocumentType("edi:^", "", "") should work Invalid qualified name start in 'edi:^'
+-FAIL createDocumentType("edi:&", "", "") should work Invalid qualified name start in 'edi:&'
+-FAIL createDocumentType("edi:*", "", "") should work Invalid qualified name start in 'edi:*'
+-FAIL createDocumentType("edi:(", "", "") should work Invalid qualified name start in 'edi:('
+-FAIL createDocumentType("edi:)", "", "") should work Invalid qualified name start in 'edi:)'
+-FAIL createDocumentType("edi:+", "", "") should work Invalid qualified name start in 'edi:+'
+-FAIL createDocumentType("edi:=", "", "") should work Invalid qualified name start in 'edi:='
+-FAIL createDocumentType("edi:[", "", "") should work Invalid qualified name start in 'edi:['
+-FAIL createDocumentType("edi:]", "", "") should work Invalid qualified name start in 'edi:]'
+-FAIL createDocumentType("edi:\\", "", "") should work Invalid qualified name start in 'edi:\'
+-FAIL createDocumentType("edi:/", "", "") should work Invalid qualified name start in 'edi:/'
+-FAIL createDocumentType("edi:;", "", "") should work Invalid qualified name start in 'edi:;'
+-FAIL createDocumentType("edi:`", "", "") should work Invalid qualified name start in 'edi:`'
+-FAIL createDocumentType("edi:<", "", "") should work Invalid qualified name start in 'edi:<'
++PASS createDocumentType("@foo", "", "") should work
++PASS createDocumentType("foo@", "", "") should work
++PASS createDocumentType("f@oo", "", "") should work
++PASS createDocumentType("edi:{", "", "") should work
++PASS createDocumentType("edi:}", "", "") should work
++PASS createDocumentType("edi:~", "", "") should work
++PASS createDocumentType("edi:'", "", "") should work
++PASS createDocumentType("edi:!", "", "") should work
++PASS createDocumentType("edi:@", "", "") should work
++PASS createDocumentType("edi:#", "", "") should work
++PASS createDocumentType("edi:$", "", "") should work
++PASS createDocumentType("edi:%", "", "") should work
++PASS createDocumentType("edi:^", "", "") should work
++PASS createDocumentType("edi:&", "", "") should work
++PASS createDocumentType("edi:*", "", "") should work
++PASS createDocumentType("edi:(", "", "") should work
++PASS createDocumentType("edi:)", "", "") should work
++PASS createDocumentType("edi:+", "", "") should work
++PASS createDocumentType("edi:=", "", "") should work
++PASS createDocumentType("edi:[", "", "") should work
++PASS createDocumentType("edi:]", "", "") should work
++PASS createDocumentType("edi:\\", "", "") should work
++PASS createDocumentType("edi:/", "", "") should work
++PASS createDocumentType("edi:;", "", "") should work
++PASS createDocumentType("edi:`", "", "") should work
++PASS createDocumentType("edi:<", "", "") should work
+ PASS createDocumentType("edi:>", "", "") should throw INVALID_CHARACTER_ERR
+-FAIL createDocumentType("edi:,", "", "") should work Invalid qualified name start in 'edi:,'
++PASS createDocumentType("edi:,", "", "") should work
+ PASS createDocumentType("edi:a ", "", "") should throw INVALID_CHARACTER_ERR
+-FAIL createDocumentType("edi:\"", "", "") should work Invalid qualified name start in 'edi:"'
+-FAIL createDocumentType("{", "", "") should work Invalid qualified name start in '{'
+-FAIL createDocumentType("}", "", "") should work Invalid qualified name start in '}'
+-FAIL createDocumentType("'", "", "") should work Invalid qualified name start in '''
+-FAIL createDocumentType("~", "", "") should work Invalid qualified name start in '~'
+-FAIL createDocumentType("`", "", "") should work Invalid qualified name start in '`'
+-FAIL createDocumentType("@", "", "") should work Invalid qualified name start in '@'
+-FAIL createDocumentType("#", "", "") should work Invalid qualified name start in '#'
+-FAIL createDocumentType("$", "", "") should work Invalid qualified name start in '$'
+-FAIL createDocumentType("%", "", "") should work Invalid qualified name start in '%'
+-FAIL createDocumentType("^", "", "") should work Invalid qualified name start in '^'
+-FAIL createDocumentType("&", "", "") should work Invalid qualified name start in '&'
+-FAIL createDocumentType("*", "", "") should work Invalid qualified name start in '*'
+-FAIL createDocumentType("(", "", "") should work Invalid qualified name start in '('
+-FAIL createDocumentType(")", "", "") should work Invalid qualified name start in ')'
++PASS createDocumentType("edi:\"", "", "") should work
++PASS createDocumentType("{", "", "") should work
++PASS createDocumentType("}", "", "") should work
++PASS createDocumentType("'", "", "") should work
++PASS createDocumentType("~", "", "") should work
++PASS createDocumentType("`", "", "") should work
++PASS createDocumentType("@", "", "") should work
++PASS createDocumentType("#", "", "") should work
++PASS createDocumentType("$", "", "") should work
++PASS createDocumentType("%", "", "") should work
++PASS createDocumentType("^", "", "") should work
++PASS createDocumentType("&", "", "") should work
++PASS createDocumentType("*", "", "") should work
++PASS createDocumentType("(", "", "") should work
++PASS createDocumentType(")", "", "") should work
+ PASS createDocumentType("f:oo", "", "") should work
+-FAIL createDocumentType(":foo", "", "") should work Namespace in qualified name ':foo' is too short
+-FAIL createDocumentType("foo:", "", "") should work Namespace in qualified name 'foo:' is too short
+-FAIL createDocumentType("prefix::local", "", "") should work Unexpected colon in qualified name 'prefix::local'
++PASS createDocumentType(":foo", "", "") should work
++PASS createDocumentType("foo:", "", "") should work
++PASS createDocumentType("prefix::local", "", "") should work
+ PASS createDocumentType("foo", "foo", "") should work
+ PASS createDocumentType("foo", "", "foo") should work
+ PASS createDocumentType("foo", "f'oo", "") should work
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createAttribute-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createAttribute-expected.txt
+index 5a2c67a0faa11..e80546f999bea 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createAttribute-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createAttribute-expected.txt
+@@ -9,24 +9,24 @@ PASS HTML document.createAttribute(":")
+ PASS XML document.createAttribute(":")
+ PASS HTML document.createAttribute("a:0")
+ PASS XML document.createAttribute("a:0")
+-FAIL HTML document.createAttribute("invalid^Name") Invalid qualified name: 'invalid^Name'
+-FAIL XML document.createAttribute("invalid^Name") Invalid qualified name: 'invalid^Name'
+-FAIL HTML document.createAttribute("\\") Invalid qualified name: '\'
+-FAIL XML document.createAttribute("\\") Invalid qualified name: '\'
+-FAIL HTML document.createAttribute("'") Invalid qualified name: '''
+-FAIL XML document.createAttribute("'") Invalid qualified name: '''
+-FAIL HTML document.createAttribute("\"") Invalid qualified name: '"'
+-FAIL XML document.createAttribute("\"") Invalid qualified name: '"'
+-FAIL HTML document.createAttribute("0") Invalid qualified name: '0'
+-FAIL XML document.createAttribute("0") Invalid qualified name: '0'
+-FAIL HTML document.createAttribute("0:a") Invalid qualified name: '0:a'
+-FAIL XML document.createAttribute("0:a") Invalid qualified name: '0:a'
++PASS HTML document.createAttribute("invalid^Name")
++PASS XML document.createAttribute("invalid^Name")
++PASS HTML document.createAttribute("\\")
++PASS XML document.createAttribute("\\")
++PASS HTML document.createAttribute("'")
++PASS XML document.createAttribute("'")
++PASS HTML document.createAttribute("\"")
++PASS XML document.createAttribute("\"")
++PASS HTML document.createAttribute("0")
++PASS XML document.createAttribute("0")
++PASS HTML document.createAttribute("0:a")
++PASS XML document.createAttribute("0:a")
+ PASS HTML document.createAttribute(":a")
+ PASS XML document.createAttribute(":a")
+ PASS HTML document.createAttribute("x:y:x")
+ PASS XML document.createAttribute("x:y:x")
+-FAIL HTML document.createAttribute("~") Invalid qualified name: '~'
+-FAIL XML document.createAttribute("~") Invalid qualified name: '~'
++PASS HTML document.createAttribute("~")
++PASS XML document.createAttribute("~")
+ PASS HTML document.createAttribute("title")
+ PASS XML document.createAttribute("title")
+ PASS HTML document.createAttribute("TITLE")
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createElement-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createElement-expected.txt
+index e64f4bbf0f2d3..2d1f8094e8c62 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createElement-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createElement-expected.txt
+@@ -92,30 +92,30 @@ PASS createElement("İnput") in XHTML document
+ PASS createElement("ınput") in HTML document
+ PASS createElement("ınput") in XML document
+ PASS createElement("ınput") in XHTML document
+-FAIL createElement("̀foo") in HTML document The string contains invalid characters.
+-FAIL createElement("̀foo") in XML document Invalid qualified name: '̀foo'
+-FAIL createElement("̀foo") in XHTML document The string contains invalid characters.
+-FAIL createElement("f}oo") in HTML document The string contains invalid characters.
+-FAIL createElement("f}oo") in XML document Invalid qualified name: 'f}oo'
+-FAIL createElement("f}oo") in XHTML document The string contains invalid characters.
+-FAIL createElement("foo}") in HTML document The string contains invalid characters.
+-FAIL createElement("foo}") in XML document Invalid qualified name: 'foo}'
+-FAIL createElement("foo}") in XHTML document The string contains invalid characters.
+-FAIL createElement("\ufffffoo") in HTML document The string contains invalid characters.
+-FAIL createElement("\ufffffoo") in XML document Invalid qualified name: '￿foo'
+-FAIL createElement("\ufffffoo") in XHTML document The string contains invalid characters.
+-FAIL createElement("f\uffffoo") in HTML document The string contains invalid characters.
+-FAIL createElement("f\uffffoo") in XML document Invalid qualified name: 'f￿oo'
+-FAIL createElement("f\uffffoo") in XHTML document The string contains invalid characters.
+-FAIL createElement("foo\uffff") in HTML document The string contains invalid characters.
+-FAIL createElement("foo\uffff") in XML document Invalid qualified name: 'foo￿'
+-FAIL createElement("foo\uffff") in XHTML document The string contains invalid characters.
+-FAIL createElement("f<oo") in HTML document The string contains invalid characters.
+-FAIL createElement("f<oo") in XML document Invalid qualified name: 'f<oo'
+-FAIL createElement("f<oo") in XHTML document The string contains invalid characters.
+-FAIL createElement("̀") in HTML document The string contains invalid characters.
+-FAIL createElement("̀") in XML document Invalid qualified name: '̀'
+-FAIL createElement("̀") in XHTML document The string contains invalid characters.
++PASS createElement("̀foo") in HTML document
++PASS createElement("̀foo") in XML document
++PASS createElement("̀foo") in XHTML document
++PASS createElement("f}oo") in HTML document
++PASS createElement("f}oo") in XML document
++PASS createElement("f}oo") in XHTML document
++PASS createElement("foo}") in HTML document
++PASS createElement("foo}") in XML document
++PASS createElement("foo}") in XHTML document
++PASS createElement("\ufffffoo") in HTML document
++PASS createElement("\ufffffoo") in XML document
++PASS createElement("\ufffffoo") in XHTML document
++PASS createElement("f\uffffoo") in HTML document
++PASS createElement("f\uffffoo") in XML document
++PASS createElement("f\uffffoo") in XHTML document
++PASS createElement("foo\uffff") in HTML document
++PASS createElement("foo\uffff") in XML document
++PASS createElement("foo\uffff") in XHTML document
++PASS createElement("f<oo") in HTML document
++PASS createElement("f<oo") in XML document
++PASS createElement("f<oo") in XHTML document
++PASS createElement("̀") in HTML document
++PASS createElement("̀") in XML document
++PASS createElement("̀") in XHTML document
+ PASS createElement("") in HTML document
+ PASS createElement("") in XML document
+ PASS createElement("") in XHTML document
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createElementNS-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createElementNS-expected.txt
+index 3fbac4c40b583..dbbafc874b2b4 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createElementNS-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createElementNS-expected.txt
+@@ -20,27 +20,27 @@ PASS createElementNS test in XHTML document: null,"foo1",null
+ PASS createElementNS test in HTML document: null,"ெfoo",null
+ PASS createElementNS test in XML document: null,"ெfoo",null
+ PASS createElementNS test in XHTML document: null,"ெfoo",null
+-FAIL createElementNS test in HTML document: null,";foo",null Invalid qualified name start in ';foo'
+-FAIL createElementNS test in XML document: null,";foo",null Invalid qualified name start in ';foo'
+-FAIL createElementNS test in XHTML document: null,";foo",null Invalid qualified name start in ';foo'
++PASS createElementNS test in HTML document: null,";foo",null
++PASS createElementNS test in XML document: null,";foo",null
++PASS createElementNS test in XHTML document: null,";foo",null
+ PASS createElementNS test in HTML document: null,"}foo","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XML document: null,"}foo","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XHTML document: null,"}foo","INVALID_CHARACTER_ERR"
+-FAIL createElementNS test in HTML document: null,"f}oo",null Invalid qualified name part in 'f}oo'
+-FAIL createElementNS test in XML document: null,"f}oo",null Invalid qualified name part in 'f}oo'
+-FAIL createElementNS test in XHTML document: null,"f}oo",null Invalid qualified name part in 'f}oo'
+-FAIL createElementNS test in HTML document: null,"foo}",null Invalid qualified name part in 'foo}'
+-FAIL createElementNS test in XML document: null,"foo}",null Invalid qualified name part in 'foo}'
+-FAIL createElementNS test in XHTML document: null,"foo}",null Invalid qualified name part in 'foo}'
+-FAIL createElementNS test in HTML document: null,"\ufffffoo",null Invalid qualified name start in '￿foo'
+-FAIL createElementNS test in XML document: null,"\ufffffoo",null Invalid qualified name start in '￿foo'
+-FAIL createElementNS test in XHTML document: null,"\ufffffoo",null Invalid qualified name start in '￿foo'
+-FAIL createElementNS test in HTML document: null,"f\uffffoo",null Invalid qualified name part in 'f￿oo'
+-FAIL createElementNS test in XML document: null,"f\uffffoo",null Invalid qualified name part in 'f￿oo'
+-FAIL createElementNS test in XHTML document: null,"f\uffffoo",null Invalid qualified name part in 'f￿oo'
+-FAIL createElementNS test in HTML document: null,"foo\uffff",null Invalid qualified name part in 'foo￿'
+-FAIL createElementNS test in XML document: null,"foo\uffff",null Invalid qualified name part in 'foo￿'
+-FAIL createElementNS test in XHTML document: null,"foo\uffff",null Invalid qualified name part in 'foo￿'
++PASS createElementNS test in HTML document: null,"f}oo",null
++PASS createElementNS test in XML document: null,"f}oo",null
++PASS createElementNS test in XHTML document: null,"f}oo",null
++PASS createElementNS test in HTML document: null,"foo}",null
++PASS createElementNS test in XML document: null,"foo}",null
++PASS createElementNS test in XHTML document: null,"foo}",null
++PASS createElementNS test in HTML document: null,"\ufffffoo",null
++PASS createElementNS test in XML document: null,"\ufffffoo",null
++PASS createElementNS test in XHTML document: null,"\ufffffoo",null
++PASS createElementNS test in HTML document: null,"f\uffffoo",null
++PASS createElementNS test in XML document: null,"f\uffffoo",null
++PASS createElementNS test in XHTML document: null,"f\uffffoo",null
++PASS createElementNS test in HTML document: null,"foo\uffff",null
++PASS createElementNS test in XML document: null,"foo\uffff",null
++PASS createElementNS test in XHTML document: null,"foo\uffff",null
+ PASS createElementNS test in HTML document: null,"<foo","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XML document: null,"<foo","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XHTML document: null,"<foo","INVALID_CHARACTER_ERR"
+@@ -50,9 +50,9 @@ PASS createElementNS test in XHTML document: null,"foo>","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in HTML document: null,"<foo>","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XML document: null,"<foo>","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XHTML document: null,"<foo>","INVALID_CHARACTER_ERR"
+-FAIL createElementNS test in HTML document: null,"f<oo",null Invalid qualified name part in 'f<oo'
+-FAIL createElementNS test in XML document: null,"f<oo",null Invalid qualified name part in 'f<oo'
+-FAIL createElementNS test in XHTML document: null,"f<oo",null Invalid qualified name part in 'f<oo'
++PASS createElementNS test in HTML document: null,"f<oo",null
++PASS createElementNS test in XML document: null,"f<oo",null
++PASS createElementNS test in XHTML document: null,"f<oo",null
+ PASS createElementNS test in HTML document: null,"^^","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XML document: null,"^^","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XHTML document: null,"^^","INVALID_CHARACTER_ERR"
+@@ -74,9 +74,9 @@ PASS createElementNS test in XHTML document: null,"f:oo","NAMESPACE_ERR"
+ PASS createElementNS test in HTML document: null,"foo:","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XML document: null,"foo:","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XHTML document: null,"foo:","INVALID_CHARACTER_ERR"
+-FAIL createElementNS test in HTML document: null,"f:o:o","NAMESPACE_ERR" assert_throws_dom: function "function() {doc.createElementNS(namespace, qualifiedName) }" threw object "InvalidCharacterError: Unexpected colon in qualified name 'f:o:o'" that is not a DOMException NAMESPACE_ERR: property "code" is equal to 5, expected 14
+-FAIL createElementNS test in XML document: null,"f:o:o","NAMESPACE_ERR" assert_throws_dom: function "function() {doc.createElementNS(namespace, qualifiedName) }" threw object "InvalidCharacterError: Unexpected colon in qualified name 'f:o:o'" that is not a DOMException NAMESPACE_ERR: property "code" is equal to 5, expected 14
+-FAIL createElementNS test in XHTML document: null,"f:o:o","NAMESPACE_ERR" assert_throws_dom: function "function() {doc.createElementNS(namespace, qualifiedName) }" threw object "InvalidCharacterError: Unexpected colon in qualified name 'f:o:o'" that is not a DOMException NAMESPACE_ERR: property "code" is equal to 5, expected 14
++PASS createElementNS test in HTML document: null,"f:o:o","NAMESPACE_ERR"
++PASS createElementNS test in XML document: null,"f:o:o","NAMESPACE_ERR"
++PASS createElementNS test in XHTML document: null,"f:o:o","NAMESPACE_ERR"
+ PASS createElementNS test in HTML document: null,":","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XML document: null,":","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XHTML document: null,":","INVALID_CHARACTER_ERR"
+@@ -140,9 +140,9 @@ PASS createElementNS test in XHTML document: undefined,"f:oo","NAMESPACE_ERR"
+ PASS createElementNS test in HTML document: undefined,"foo:","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XML document: undefined,"foo:","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XHTML document: undefined,"foo:","INVALID_CHARACTER_ERR"
+-PASS createElementNS test in HTML document: undefined,"f::oo","INVALID_CHARACTER_ERR"
+-PASS createElementNS test in XML document: undefined,"f::oo","INVALID_CHARACTER_ERR"
+-PASS createElementNS test in XHTML document: undefined,"f::oo","INVALID_CHARACTER_ERR"
++PASS createElementNS test in HTML document: undefined,"f::oo","NAMESPACE_ERR"
++PASS createElementNS test in XML document: undefined,"f::oo","NAMESPACE_ERR"
++PASS createElementNS test in XHTML document: undefined,"f::oo","NAMESPACE_ERR"
+ PASS createElementNS test in HTML document: undefined,"xml",null
+ PASS createElementNS test in XML document: undefined,"xml",null
+ PASS createElementNS test in XHTML document: undefined,"xml",null
+@@ -170,9 +170,9 @@ PASS createElementNS test in XHTML document: "http://example.com/","1foo","INVAL
+ PASS createElementNS test in HTML document: "http://example.com/","<foo>","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XML document: "http://example.com/","<foo>","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XHTML document: "http://example.com/","<foo>","INVALID_CHARACTER_ERR"
+-FAIL createElementNS test in HTML document: "http://example.com/","fo<o",null Invalid qualified name part in 'fo<o'
+-FAIL createElementNS test in XML document: "http://example.com/","fo<o",null Invalid qualified name part in 'fo<o'
+-FAIL createElementNS test in XHTML document: "http://example.com/","fo<o",null Invalid qualified name part in 'fo<o'
++PASS createElementNS test in HTML document: "http://example.com/","fo<o",null
++PASS createElementNS test in XML document: "http://example.com/","fo<o",null
++PASS createElementNS test in XHTML document: "http://example.com/","fo<o",null
+ PASS createElementNS test in HTML document: "http://example.com/","-foo","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XML document: "http://example.com/","-foo","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XHTML document: "http://example.com/","-foo","INVALID_CHARACTER_ERR"
+@@ -191,42 +191,42 @@ PASS createElementNS test in XHTML document: "http://example.com/",":foo","INVAL
+ PASS createElementNS test in HTML document: "http://example.com/","f:oo",null
+ PASS createElementNS test in XML document: "http://example.com/","f:oo",null
+ PASS createElementNS test in XHTML document: "http://example.com/","f:oo",null
+-FAIL createElementNS test in HTML document: "http://example.com/","f:o:o",null Unexpected colon in qualified name 'f:o:o'
+-FAIL createElementNS test in XML document: "http://example.com/","f:o:o",null Unexpected colon in qualified name 'f:o:o'
+-FAIL createElementNS test in XHTML document: "http://example.com/","f:o:o",null Unexpected colon in qualified name 'f:o:o'
++PASS createElementNS test in HTML document: "http://example.com/","f:o:o",null
++PASS createElementNS test in XML document: "http://example.com/","f:o:o",null
++PASS createElementNS test in XHTML document: "http://example.com/","f:o:o",null
+ PASS createElementNS test in HTML document: "http://example.com/","foo:","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XML document: "http://example.com/","foo:","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XHTML document: "http://example.com/","foo:","INVALID_CHARACTER_ERR"
+-PASS createElementNS test in HTML document: "http://example.com/","f::oo","INVALID_CHARACTER_ERR"
+-PASS createElementNS test in XML document: "http://example.com/","f::oo","INVALID_CHARACTER_ERR"
+-PASS createElementNS test in XHTML document: "http://example.com/","f::oo","INVALID_CHARACTER_ERR"
++PASS createElementNS test in HTML document: "http://example.com/","f::oo",null
++PASS createElementNS test in XML document: "http://example.com/","f::oo",null
++PASS createElementNS test in XHTML document: "http://example.com/","f::oo",null
+ PASS createElementNS test in HTML document: "http://example.com/","a:0","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XML document: "http://example.com/","a:0","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XHTML document: "http://example.com/","a:0","INVALID_CHARACTER_ERR"
+-FAIL createElementNS test in HTML document: "http://example.com/","0:a",null Invalid qualified name start in '0:a'
+-FAIL createElementNS test in XML document: "http://example.com/","0:a",null Invalid qualified name start in '0:a'
+-FAIL createElementNS test in XHTML document: "http://example.com/","0:a",null Invalid qualified name start in '0:a'
++PASS createElementNS test in HTML document: "http://example.com/","0:a",null
++PASS createElementNS test in XML document: "http://example.com/","0:a",null
++PASS createElementNS test in XHTML document: "http://example.com/","0:a",null
+ PASS createElementNS test in HTML document: "http://example.com/","a:_",null
+ PASS createElementNS test in XML document: "http://example.com/","a:_",null
+ PASS createElementNS test in XHTML document: "http://example.com/","a:_",null
+ PASS createElementNS test in HTML document: "http://example.com/","a:ெ",null
+ PASS createElementNS test in XML document: "http://example.com/","a:ெ",null
+ PASS createElementNS test in XHTML document: "http://example.com/","a:ெ",null
+-FAIL createElementNS test in HTML document: "http://example.com/","a:;",null Invalid qualified name start in 'a:;'
+-FAIL createElementNS test in XML document: "http://example.com/","a:;",null Invalid qualified name start in 'a:;'
+-FAIL createElementNS test in XHTML document: "http://example.com/","a:;",null Invalid qualified name start in 'a:;'
+-FAIL createElementNS test in HTML document: "http://example.com/","a:̀",null Invalid qualified name start in 'a:̀'
+-FAIL createElementNS test in XML document: "http://example.com/","a:̀",null Invalid qualified name start in 'a:̀'
+-FAIL createElementNS test in XHTML document: "http://example.com/","a:̀",null Invalid qualified name start in 'a:̀'
++PASS createElementNS test in HTML document: "http://example.com/","a:;",null
++PASS createElementNS test in XML document: "http://example.com/","a:;",null
++PASS createElementNS test in XHTML document: "http://example.com/","a:;",null
++PASS createElementNS test in HTML document: "http://example.com/","a:̀",null
++PASS createElementNS test in XML document: "http://example.com/","a:̀",null
++PASS createElementNS test in XHTML document: "http://example.com/","a:̀",null
+ PASS createElementNS test in HTML document: "http://example.com/","ெ:a",null
+ PASS createElementNS test in XML document: "http://example.com/","ெ:a",null
+ PASS createElementNS test in XHTML document: "http://example.com/","ெ:a",null
+-FAIL createElementNS test in HTML document: "http://example.com/","̀:a",null Invalid qualified name start in '̀:a'
+-FAIL createElementNS test in XML document: "http://example.com/","̀:a",null Invalid qualified name start in '̀:a'
+-FAIL createElementNS test in XHTML document: "http://example.com/","̀:a",null Invalid qualified name start in '̀:a'
+-FAIL createElementNS test in HTML document: "http://example.com/",";:a",null Invalid qualified name start in ';:a'
+-FAIL createElementNS test in XML document: "http://example.com/",";:a",null Invalid qualified name start in ';:a'
+-FAIL createElementNS test in XHTML document: "http://example.com/",";:a",null Invalid qualified name start in ';:a'
++PASS createElementNS test in HTML document: "http://example.com/","̀:a",null
++PASS createElementNS test in XML document: "http://example.com/","̀:a",null
++PASS createElementNS test in XHTML document: "http://example.com/","̀:a",null
++PASS createElementNS test in HTML document: "http://example.com/",";:a",null
++PASS createElementNS test in XML document: "http://example.com/",";:a",null
++PASS createElementNS test in XHTML document: "http://example.com/",";:a",null
+ PASS createElementNS test in HTML document: "http://example.com/","a:aெ",null
+ PASS createElementNS test in XML document: "http://example.com/","a:aெ",null
+ PASS createElementNS test in XHTML document: "http://example.com/","a:aெ",null
+@@ -296,9 +296,9 @@ PASS createElementNS test in XHTML document: "http://example.com/","XMLNS:foo",n
+ PASS createElementNS test in HTML document: "http://example.com/","xmlfoo:bar",null
+ PASS createElementNS test in XML document: "http://example.com/","xmlfoo:bar",null
+ PASS createElementNS test in XHTML document: "http://example.com/","xmlfoo:bar",null
+-PASS createElementNS test in HTML document: "http://example.com/","prefix::local","INVALID_CHARACTER_ERR"
+-PASS createElementNS test in XML document: "http://example.com/","prefix::local","INVALID_CHARACTER_ERR"
+-PASS createElementNS test in XHTML document: "http://example.com/","prefix::local","INVALID_CHARACTER_ERR"
++PASS createElementNS test in HTML document: "http://example.com/","prefix::local",null
++PASS createElementNS test in XML document: "http://example.com/","prefix::local",null
++PASS createElementNS test in XHTML document: "http://example.com/","prefix::local",null
+ PASS createElementNS test in HTML document: "http://example.com/","namespaceURI:{","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XML document: "http://example.com/","namespaceURI:{","INVALID_CHARACTER_ERR"
+ PASS createElementNS test in XHTML document: "http://example.com/","namespaceURI:{","INVALID_CHARACTER_ERR"
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createElementNS.html b/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createElementNS.html
+index 9d0792647d3a1..9a0a97d879e9c 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createElementNS.html
++++ b/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createElementNS.html
+@@ -59,19 +59,17 @@
+           assert_equals(element.nodeValue, null)
+           assert_equals(element.ownerDocument, doc)
+           var qualified = String(qualifiedName)
+-          var tagName = String(qualifiedName)
+           var names = [];
+           var firstColonIndex = qualified.indexOf(":")
+           if (firstColonIndex >= 0) {
+-            names = qualifiedName.split(":", 2);
+-            tagName = names.join(":");
++            names = [qualified.substring(0, firstColonIndex), qualified.substring(firstColonIndex + 1)];
+           } else {
+             names = [null, qualified]
+           }
+           assert_equals(element.prefix, names[0], 'element.prefix')
+           assert_equals(element.localName, names[1], 'element.localName')
+-          assert_equals(element.tagName, tagName, 'element.tagName')
+-          assert_equals(element.nodeName, tagName, 'element.nodeName')
++          assert_equals(element.tagName, qualified, 'element.tagName')
++          assert_equals(element.nodeName, qualified, 'element.nodeName')
+           assert_equals(element.namespaceURI,
+                         namespace === undefined || namespace === "" ? null
+                                                                     : namespace,
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createElementNS.js b/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createElementNS.js
+index 21902ec504e76..14b22220ad91c 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createElementNS.js
++++ b/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/Document-createElementNS.js
+@@ -51,7 +51,7 @@ var createElementNS_tests = [
+   [undefined, ":foo", "INVALID_CHARACTER_ERR"],
+   [undefined, "f:oo", "NAMESPACE_ERR"],
+   [undefined, "foo:", "INVALID_CHARACTER_ERR"],
+-  [undefined, "f::oo", "INVALID_CHARACTER_ERR"],
++  [undefined, "f::oo", "NAMESPACE_ERR"],
+   [undefined, "xml", null],
+   [undefined, "xmlns", "NAMESPACE_ERR"],
+   [undefined, "xmlfoo", null],
+@@ -70,7 +70,7 @@ var createElementNS_tests = [
+   ["http://example.com/", "f:oo", null],
+   ["http://example.com/", "f:o:o", null],
+   ["http://example.com/", "foo:", "INVALID_CHARACTER_ERR"],
+-  ["http://example.com/", "f::oo", "INVALID_CHARACTER_ERR"],
++  ["http://example.com/", "f::oo", null],
+   ["http://example.com/", "a:0", "INVALID_CHARACTER_ERR"],
+   ["http://example.com/", "0:a", null],
+   ["http://example.com/", "a:_", null],
+@@ -103,7 +103,7 @@ var createElementNS_tests = [
+   ["http://example.com/", "xmlns:foo", "NAMESPACE_ERR"],
+   ["http://example.com/", "XMLNS:foo", null],
+   ["http://example.com/", "xmlfoo:bar", null],
+-  ["http://example.com/", "prefix::local", "INVALID_CHARACTER_ERR"],
++  ["http://example.com/", "prefix::local", null],
+   ["http://example.com/", "namespaceURI:{", "INVALID_CHARACTER_ERR"],
+   ["http://example.com/", "namespaceURI:}", "INVALID_CHARACTER_ERR"],
+   ["http://example.com/", "namespaceURI:~", "INVALID_CHARACTER_ERR"],
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/attributes-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/attributes-expected.txt
+index cbc03a61a8b85..432fc4d3b9c48 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/attributes-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/attributes-expected.txt
+@@ -3,7 +3,7 @@ PASS When qualifiedName does not match the Name production, an INVALID_CHARACTER
+ PASS toggleAttribute should lowercase its name argument (upper case attribute)
+ PASS toggleAttribute should lowercase its name argument (mixed case attribute)
+ PASS toggleAttribute should not throw even when qualifiedName starts with 'xmlns'
+-FAIL Basic functionality should be intact. (toggleAttribute) Invalid qualified name: 'invalid^Name'
++PASS Basic functionality should be intact. (toggleAttribute)
+ PASS toggleAttribute should not change the order of previously set attributes.
+ PASS toggleAttribute should set the first attribute with the given name
+ PASS toggleAttribute should set the attribute with the given qualified name
+@@ -12,7 +12,7 @@ PASS When qualifiedName does not match the Name production, an INVALID_CHARACTER
+ PASS setAttribute should lowercase its name argument (upper case attribute)
+ PASS setAttribute should lowercase its name argument (mixed case attribute)
+ PASS setAttribute should not throw even when qualifiedName starts with 'xmlns'
+-FAIL Basic functionality should be intact. Invalid qualified name: 'invalid^Name'
++PASS Basic functionality should be intact.
+ PASS setAttribute should not change the order of previously set attributes.
+ PASS setAttribute should set the first attribute with the given name
+ PASS setAttribute should set the attribute with the given qualified name
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/name-validation-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/name-validation-expected.txt
+index 83173dc9dd8bc..4b2089fa7995a 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/name-validation-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/dom/nodes/name-validation-expected.txt
+@@ -1,7 +1,7 @@
+ 
+-FAIL Valid and invalid characters in createElement. assert_unreached: document.createElement should not have thrown an error for: code points: [115,109,97,108,108,69,109,111,106,105,240,376,8224,8211], string: "smallEmojiðŸ†–" InvalidCharacterError: The string contains invalid characters. Reached unreachable code
+-FAIL Valid and invalid characters in createElementNS and createDocument. assert_unreached: document.createElementNS should not have thrown an error for: code points: [115,109,97,108,108,69,109,111,106,105,240,376,8224,8211], string: "smallEmojiðŸ†–" code points: [100,105,118], string: "div" InvalidCharacterError: Invalid qualified name part in 'smallEmojiðŸ†–:div' Reached unreachable code
+-FAIL Valid and invalid characters in setAttribute, toggleAttribute, and createAttribute. assert_unreached: element.setAttribute should not have thrown an error for: code points: [115,109,97,108,108,69,109,111,106,105,240,376,8224,8211], string: "smallEmojiðŸ†–" InvalidCharacterError: Invalid qualified name: 'smallEmojiðŸ†–' Reached unreachable code
+-FAIL Valid and invalid characters in setAttributeNS and createAttributeNS. assert_unreached: element.setAttributeNS should not have thrown an error for: code points: [115,109,97,108,108,69,109,111,106,105,240,376,8224,8211], string: "smallEmojiðŸ†–" code points: [97,116,116,114], string: "attr" InvalidCharacterError: Invalid qualified name part in 'smallEmojiðŸ†–:attr' Reached unreachable code
+-FAIL Valid and invalid characters in createDocumentType. assert_unreached: createDocumentType should not have thrown an error for code points: [], string: "" InvalidCharacterError: The string contains invalid characters. Reached unreachable code
++PASS Valid and invalid characters in createElement.
++PASS Valid and invalid characters in createElementNS and createDocument.
++PASS Valid and invalid characters in setAttribute, toggleAttribute, and createAttribute.
++PASS Valid and invalid characters in setAttributeNS and createAttributeNS.
++PASS Valid and invalid characters in createDocumentType.
+ 
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/html/dom/elements/global-attributes/dataset-set-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/html/dom/elements/global-attributes/dataset-set-expected.txt
+index 50ba8e713fee4..bd2d75abde7ae 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/html/dom/elements/global-attributes/dataset-set-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/html/dom/elements/global-attributes/dataset-set-expected.txt
+@@ -10,6 +10,6 @@ PASS Setting element.dataset[''] should also change the value of element.getAttr
+ PASS Setting element.dataset['à'] should also change the value of element.getAttribute('data-à')
+ PASS Setting element.dataset['-foo'] should throw a SYNTAX_ERR
+ PASS Setting element.dataset['foo '] should throw an INVALID_CHARACTER_ERR
+-FAIL Setting element.dataset[';foo'] should not throw. Invalid qualified name: 'data-;foo'
++PASS Setting element.dataset[';foo'] should not throw.
+ PASS Setting element.dataset['ெfoo'] should also change the value of element.getAttribute('ெfoo')
+ 
+diff --git a/LayoutTests/platform/glib/http/tests/misc/acid3-expected.txt b/LayoutTests/platform/glib/http/tests/misc/acid3-expected.txt
+index 55a8b714f7d83..053878851c1a4 100644
+--- a/LayoutTests/platform/glib/http/tests/misc/acid3-expected.txt
++++ b/LayoutTests/platform/glib/http/tests/misc/acid3-expected.txt
+@@ -1,6 +1,7 @@
+ CONSOLE MESSAGE: Did not parse stylesheet at 'http://127.0.0.1:8000/misc/resources/acid3/empty.css' because non CSS MIME types are not allowed in strict mode.
+-ALERT: Test 23 failed: expected '14' but got '5' - wrong exception for createElementNS('null', ':div')
+-Test 25 failed: wrong exception
++ALERT: Test 22 failed: no exception for createElement('di<v')
++Test 23 failed: no exception for createElementNS('null', 'di<v')
++Test 25 failed: failed to raise exception
+ Test 35 failed: expected '0' but got '1' - root element, with no parent node, claims to be a :first-child
+ 
+ layer at (0,0) size 800x600
+@@ -22,7 +23,7 @@ layer at (20,20) size 644x433
+       RenderBlock {P} at (41,214) size 568x120
+         RenderInline {SPAN} at (260,4) size 112x112
+           RenderText {#text} at (260,4) size 112x112
+-            text run at (260,4) width 112: "97"
++            text run at (260,4) width 112: "96"
+         RenderInline {SPAN} at (372,4) size 28x112
+           RenderText {#text} at (372,4) size 28x112
+             text run at (372,4) width 28: "/"
+diff --git a/LayoutTests/platform/mac/http/tests/misc/acid3-expected.txt b/LayoutTests/platform/mac/http/tests/misc/acid3-expected.txt
+index 4cb7657fbbd08..7c443041b10cf 100644
+--- a/LayoutTests/platform/mac/http/tests/misc/acid3-expected.txt
++++ b/LayoutTests/platform/mac/http/tests/misc/acid3-expected.txt
+@@ -1,6 +1,7 @@
+ CONSOLE MESSAGE: Did not parse stylesheet at 'http://127.0.0.1:8000/misc/resources/acid3/empty.css' because non CSS MIME types are not allowed in strict mode.
+-ALERT: Test 23 failed: expected '14' but got '5' - wrong exception for createElementNS('null', ':div')
+-Test 25 failed: wrong exception
++ALERT: Test 22 failed: no exception for createElement('di<v')
++Test 23 failed: no exception for createElementNS('null', 'di<v')
++Test 25 failed: failed to raise exception
+ Test 35 failed: expected '0' but got '1' - root element, with no parent node, claims to be a :first-child
+ 
+ layer at (0,0) size 800x600
+@@ -22,7 +23,7 @@ layer at (20,20) size 644x433
+       RenderBlock {P} at (41,214) size 568x120
+         RenderInline {SPAN} at (262,4) size 112x112
+           RenderText {#text} at (262,4) size 112x112
+-            text run at (262,4) width 112: "97"
++            text run at (262,4) width 112: "96"
+         RenderInline {SPAN} at (373,4) size 29x112
+           RenderText {#text} at (373,4) size 29x112
+             text run at (373,4) width 29: "/"
+diff --git a/Source/WebCore/Headers.cmake b/Source/WebCore/Headers.cmake
+index 848ea9f380212..42f0ccb201293 100644
+--- a/Source/WebCore/Headers.cmake
++++ b/Source/WebCore/Headers.cmake
+@@ -1342,6 +1342,7 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
+     dom/MouseRelatedEvent.h
+     dom/MutationEvent.h
+     dom/MutationObserverOptions.h
++    dom/NameValidation.h
+     dom/NamedNodeMap.h
+     dom/NativeNodeFilter.h
+     dom/Node.h
+diff --git a/Source/WebCore/Sources.txt b/Source/WebCore/Sources.txt
+index b185a5ba7551c..30a6863fed2d3 100644
+--- a/Source/WebCore/Sources.txt
++++ b/Source/WebCore/Sources.txt
+@@ -1321,6 +1321,7 @@ dom/MutationObserverInterestGroup.cpp
+ dom/MutationObserverRegistration.cpp
+ dom/MutationRecord.cpp
+ dom/NameNodeList.cpp
++dom/NameValidation.cpp
+ dom/NamedNodeMap.cpp
+ dom/NativeNodeFilter.cpp
+ dom/Node.cpp
+diff --git a/Source/WebCore/WebCore.xcodeproj/project.pbxproj b/Source/WebCore/WebCore.xcodeproj/project.pbxproj
+index 2ed4fc7ab1c8e..0b2f4ae80bb10 100644
+--- a/Source/WebCore/WebCore.xcodeproj/project.pbxproj
++++ b/Source/WebCore/WebCore.xcodeproj/project.pbxproj
+@@ -2595,6 +2595,7 @@
+ 		5CB37FFF1C62D2A100F20188 /* ScrollbarsControllerMock.h in Headers */ = {isa = PBXBuildFile; fileRef = 5CB37FFD1C62D27800F20188 /* ScrollbarsControllerMock.h */; settings = {ATTRIBUTES = (Private, ); }; };
+ 		5CBC8DAD1AAA302200E1C803 /* MediaAccessibilitySoftLink.h in Headers */ = {isa = PBXBuildFile; fileRef = 5CBC8DAB1AAA302200E1C803 /* MediaAccessibilitySoftLink.h */; settings = {ATTRIBUTES = (Private, ); }; };
+ 		5CBD59592280E926002B22AA /* CustomHeaderFields.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 5C5D2386227A077C000B9BDA /* CustomHeaderFields.cpp */; };
++		5CC59425C83340698819A8EE /* NameValidation.h in Headers */ = {isa = PBXBuildFile; fileRef = 1043649292C14384B5937F8F /* NameValidation.h */; };
+ 		5CC7900E266AFA89006924FE /* TimingAllowOrigin.h in Headers */ = {isa = PBXBuildFile; fileRef = 5CC7900B266AFA88006924FE /* TimingAllowOrigin.h */; settings = {ATTRIBUTES = (Private, ); }; };
+ 		5CCC270922D5483A00964FA0 /* AutofillElements.h in Headers */ = {isa = PBXBuildFile; fileRef = 5CCC270622D53B6800964FA0 /* AutofillElements.h */; settings = {ATTRIBUTES = (Private, ); }; };
+ 		5CCEB08B29F1056A005EF534 /* ApplePaySetupFeatureTypeWebCore.h in Headers */ = {isa = PBXBuildFile; fileRef = 5C53DCD42446449B00A93124 /* ApplePaySetupFeatureTypeWebCore.h */; settings = {ATTRIBUTES = (Private, ); }; };
+@@ -8268,6 +8269,7 @@
+ 		0FFD45A8243BF257000D4BEA /* ScrollingTreeLatchingController.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ScrollingTreeLatchingController.cpp; sourceTree = "<group>"; };
+ 		0FFD4D5E18651FA300512F6E /* AsyncScrollingCoordinator.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = AsyncScrollingCoordinator.cpp; sourceTree = "<group>"; };
+ 		0FFD4D5F18651FA300512F6E /* AsyncScrollingCoordinator.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = AsyncScrollingCoordinator.h; sourceTree = "<group>"; };
++		1043649292C14384B5937F8F /* NameValidation.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = NameValidation.h; sourceTree = "<group>"; };
+ 		10FB084A14E15C7E00A3DB98 /* PublicURLManager.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = PublicURLManager.h; sourceTree = "<group>"; };
+ 		11100FC72092764C0081AA6C /* LayoutIterator.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = LayoutIterator.h; sourceTree = "<group>"; };
+ 		11100FC920927CBC0081AA6C /* LayoutChildIterator.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = LayoutChildIterator.h; sourceTree = "<group>"; };
+@@ -17485,6 +17487,7 @@
+ 		A871DFE10A15376B00B12A68 /* RenderWidget.cpp */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.cpp.cpp; path = RenderWidget.cpp; sourceTree = "<group>"; };
+ 		A8748BDF12CBF2DC001FBA41 /* HashTools.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = HashTools.h; sourceTree = "<group>"; };
+ 		A8748D6612CC3763001FBA41 /* ImageOrientation.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ImageOrientation.h; sourceTree = "<group>"; };
++		A87BC832E99A41359C1D4FA8 /* NameValidation.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = NameValidation.cpp; sourceTree = "<group>"; };
+ 		A8805AF116C96AEA000E9D98 /* InputStreamPreprocessor.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = InputStreamPreprocessor.h; sourceTree = "<group>"; };
+ 		A883DF250F3D045D00F19BF6 /* VisibleSelection.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VisibleSelection.cpp; sourceTree = "<group>"; };
+ 		A883DF260F3D045D00F19BF6 /* VisibleSelection.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = VisibleSelection.h; sourceTree = "<group>"; };
+@@ -41695,6 +41698,8 @@
+ 				85ACA9F90A9B631000671E90 /* NamedNodeMap.idl */,
+ 				A81872190977D3C0005826D9 /* NameNodeList.cpp */,
+ 				A81872130977D3C0005826D9 /* NameNodeList.h */,
++				A87BC832E99A41359C1D4FA8 /* NameValidation.cpp */,
++				1043649292C14384B5937F8F /* NameValidation.h */,
+ 				8306EFF01B8BCE7C0031D032 /* NativeNodeFilter.cpp */,
+ 				83E959E11B8BC22B004D9385 /* NativeNodeFilter.h */,
+ 				71FF851822A3F81F005D5959 /* NavigatorMaxTouchPoints.idl */,
+@@ -46222,6 +46227,7 @@
+ 				A81872230977D3C0005826D9 /* NamedNodeMap.h in Headers */,
+ 				A818721E0977D3C0005826D9 /* NameNodeList.h in Headers */,
+ 				3227A93128BD744C00BC2697 /* Namespace.h in Headers */,
++				5CC59425C83340698819A8EE /* NameValidation.h in Headers */,
+ 				726D56E3253AE3660002EF90 /* NativeImage.h in Headers */,
+ 				72854E692B6987B700E0181A /* NativeImageSource.h in Headers */,
+ 				83B2D1751B8BCD6A00A02E47 /* NativeNodeFilter.h in Headers */,
+diff --git a/Source/WebCore/dom/DOMImplementation.cpp b/Source/WebCore/dom/DOMImplementation.cpp
+index c1bba9535b556..34f9d0c210328 100644
+--- a/Source/WebCore/dom/DOMImplementation.cpp
++++ b/Source/WebCore/dom/DOMImplementation.cpp
+@@ -44,6 +44,7 @@
+ #include "MediaDocument.h"
+ #include "MediaPlayer.h"
+ #include "MediaQueryParser.h"
++#include "NameValidation.h"
+ #include "PDFDocument.h"
+ #include "ParserContentPolicy.h"
+ #include "PluginData.h"
+@@ -78,9 +79,8 @@ DOMImplementation::DOMImplementation(Document& document)
+ 
+ ExceptionOr<Ref<DocumentType>> DOMImplementation::createDocumentType(const AtomString& qualifiedName, const String& publicId, const String& systemId)
+ {
+-    auto parseResult = Document::parseQualifiedName(qualifiedName);
+-    if (parseResult.hasException())
+-        return parseResult.releaseException();
++    if (!NameValidation::isValidDoctypeName(qualifiedName))
++        return Exception { ExceptionCode::InvalidCharacterError, makeString("Invalid doctype name: '"_s, qualifiedName, '\'') };
+     return DocumentType::create(protect(document()), qualifiedName, publicId, systemId);
+ }
+ 
+diff --git a/Source/WebCore/dom/Document.cpp b/Source/WebCore/dom/Document.cpp
+index 69deb79382203..83f01c8e32c19 100644
+--- a/Source/WebCore/dom/Document.cpp
++++ b/Source/WebCore/dom/Document.cpp
+@@ -199,6 +199,7 @@
+ #include "MouseEventWithHitTestResults.h"
+ #include "MutationEvent.h"
+ #include "NameNodeList.h"
++#include "NameValidation.h"
+ #include "Navigation.h"
+ #include "NavigationActivation.h"
+ #include "NavigationDisabler.h"
+@@ -521,24 +522,6 @@ static void CallbackForContainIntrinsicSize(const Vector<Ref<ResizeObserverEntry
+     }
+ }
+ 
+-// https://www.w3.org/TR/xml/#NT-NameStartChar
+-// NameStartChar       ::=       ":" | [A-Z] | "_" | [a-z] | [#xC0-#xD6] | [#xD8-#xF6] | [#xF8-#x2FF] | [#x370-#x37D] | [#x37F-#x1FFF] | [#x200C-#x200D] | [#x2070-#x218F] | [#x2C00-#x2FEF] | [#x3001-#xD7FF] | [#xF900-#xFDCF] | [#xFDF0-#xFFFD] | [#x10000-#xEFFFF]
+-static inline bool NODELETE isValidNameStart(char32_t c)
+-{
+-    return c == ':' || (c >= 'A' && c <= 'Z') || c == '_' || (c >= 'a' && c <= 'z') || (c >= 0x00C0 && c <= 0x00D6)
+-        || (c >= 0x00D8 && c <= 0x00F6) || (c >= 0x00F8 && c <= 0x02FF) || (c >= 0x0370 && c <= 0x037D) || (c >= 0x037F && c <= 0x1FFF)
+-        || (c >= 0x200C && c <= 0x200D) || (c >= 0x2070 && c <= 0x218F) || (c >= 0x2C00 && c <= 0x2FeF) || (c >= 0x3001 && c <= 0xD7FF)
+-        || (c >= 0xF900 && c <= 0xFDCF) || (c >= 0xFDF0 && c <= 0xFFFD) || (c >= 0x10000 && c <= 0xEFFFF);
+-}
+-
+-// https://www.w3.org/TR/xml/#NT-NameChar
+-// NameChar       ::=       NameStartChar | "-" | "." | [0-9] | #xB7 | [#x0300-#x036F] | [#x203F-#x2040]
+-static inline bool NODELETE isValidNamePart(char32_t c)
+-{
+-    return isValidNameStart(c) || c == '-' || c == '.' || (c >= '0' && c <= '9') || c == 0x00B7
+-        || (c >= 0x0300 && c <= 0x036F) || (c >= 0x203F && c <= 0x2040);
+-}
+-
+ static Widget* NODELETE widgetForElement(Element* focusedElement)
+ {
+     auto* renderer = focusedElement ? dynamicDowncast<RenderWidget>(focusedElement->renderer()) : nullptr;
+@@ -1550,16 +1533,6 @@ static ALWAYS_INLINE Ref<HTMLElement> createUpgradeCandidateElement(Document& do
+     return createUpgradeCandidateElement(document, registry, QualifiedName { nullAtom(), localName, xhtmlNamespaceURI });
+ }
+ 
+-static inline bool NODELETE isValidHTMLElementName(const AtomString& localName)
+-{
+-    return Document::isValidName(localName);
+-}
+-
+-static inline bool NODELETE isValidHTMLElementName(const QualifiedName& name)
+-{
+-    return Document::isValidName(name.localName());
+-}
+-
+ template<typename NameType>
+ static ExceptionOr<Ref<Element>> createHTMLElementWithNameValidation(Document& document, const NameType& name, CustomElementRegistry* registry)
+ {
+@@ -1575,7 +1548,7 @@ static ExceptionOr<Ref<Element>> createHTMLElementWithNameValidation(Document& d
+             return elementInterface->constructElementWithFallback(document, *registry, name);
+     }
+ 
+-    if (!isValidHTMLElementName(name)) [[unlikely]]
++    if (!NameValidation::isValidElementName(name)) [[unlikely]]
+         return Exception { ExceptionCode::InvalidCharacterError };
+ 
+     return Ref<Element> { createUpgradeCandidateElement(document, registry, name) };
+@@ -1603,7 +1576,7 @@ ExceptionOr<Ref<Element>> Document::createElementForBindings(const AtomString& n
+         if (document->isXHTMLDocument())
+             return createHTMLElementWithNameValidation(document, name, registry.get());
+ 
+-        if (!document->isValidName(name))
++        if (!NameValidation::isValidElementName(name))
+             return Exception { ExceptionCode::InvalidCharacterError, makeString("Invalid qualified name: '"_s, name, '\'') };
+ 
+         return createElement(QualifiedName(nullAtom(), name, nullAtom()), false, registry.get());
+@@ -1654,8 +1627,8 @@ ExceptionOr<Ref<CDATASection>> Document::createCDATASection(String&& data)
+ 
+ ExceptionOr<Ref<ProcessingInstruction>> Document::createProcessingInstruction(String&& target, String&& data)
+ {
+-    if (!isValidName(target))
+-        return Exception { ExceptionCode::InvalidCharacterError, makeString("Invalid qualified name: '"_s, target, '\'') };
++    if (!NameValidation::isValidXMLName(target))
++        return Exception { ExceptionCode::InvalidCharacterError, makeString("Invalid processing instruction target: '"_s, target, '\'') };
+ 
+     if (data.contains("?>"_s))
+         return Exception { ExceptionCode::InvalidCharacterError };
+@@ -1748,28 +1721,6 @@ ExceptionOr<Ref<Node>> Document::adoptNode(Node& source)
+     return Ref<Node> { source };
+ }
+ 
+-bool Document::hasValidNamespaceForElements(const QualifiedName& qName)
+-{
+-    // These checks are from DOM Core Level 2, createElementNS
+-    // http://www.w3.org/TR/DOM-Level-2-Core/core.html#ID-DocCrElNS
+-    if (!qName.prefix().isEmpty() && qName.namespaceURI().isNull()) // createElementNS(null, "html:div")
+-        return false;
+-    if (qName.prefix() == xmlAtom() && qName.namespaceURI() != XMLNames::xmlNamespaceURI) // createElementNS("http://www.example.com", "xml:lang")
+-        return false;
+-
+-    // Required by DOM Level 3 Core and unspecified by DOM Level 2 Core:
+-    // http://www.w3.org/TR/2004/REC-DOM-Level-3-Core-20040407/core.html#ID-DocCrElNS
+-    // createElementNS("http://www.w3.org/2000/xmlns/", "foo:bar"), createElementNS(null, "xmlns:bar"), createElementNS(null, "xmlns")
+-    if (qName.prefix() == xmlnsAtom() || (qName.prefix().isEmpty() && qName.localName() == xmlnsAtom()))
+-        return qName.namespaceURI() == XMLNSNames::xmlnsNamespaceURI;
+-    return qName.namespaceURI() != XMLNSNames::xmlnsNamespaceURI;
+-}
+-
+-bool Document::hasValidNamespaceForAttributes(const QualifiedName& qName)
+-{
+-    return hasValidNamespaceForElements(qName);
+-}
+-
+ static Ref<HTMLElement> createFallbackHTMLElement(Document& document, CustomElementRegistry* registry, const QualifiedName& name)
+ {
+     if (registry) {
+@@ -2039,11 +1990,11 @@ ExceptionOr<Ref<Element>> Document::createElementNS(const AtomString& namespaceU
+         if (opportunisticallyMatchedBuiltinElement) [[likely]]
+             return opportunisticallyMatchedBuiltinElement.releaseNonNull();
+ 
+-        auto parseResult = Document::parseQualifiedName(namespaceURI, qualifiedName);
++        auto parseResult = NameValidation::parseQualifiedElementName(namespaceURI, qualifiedName);
+         if (parseResult.hasException())
+             return parseResult.releaseException();
+         QualifiedName parsedName { parseResult.releaseReturnValue() };
+-        if (!Document::hasValidNamespaceForElements(parsedName))
++        if (!NameValidation::hasValidNamespaceForElements(parsedName))
+             return Exception { ExceptionCode::NamespaceError };
+ 
+         if (parsedName.namespaceURI() == xhtmlNamespaceURI)
+@@ -7476,138 +7427,6 @@ void Document::updateCachedCookiesEnabled()
+     });
+ }
+ 
+-static bool NODELETE isValidNameNonASCII(std::span<const Latin1Character> characters)
+-{
+-    if (!isValidNameStart(characters[0]))
+-        return false;
+-
+-    for (size_t i = 1; i < characters.size(); ++i) {
+-        if (!isValidNamePart(characters[i]))
+-            return false;
+-    }
+-
+-    return true;
+-}
+-
+-static bool NODELETE isValidNameNonASCII(std::span<const char16_t> characters)
+-{
+-    for (size_t i = 0; i < characters.size();) {
+-        bool first = !i;
+-        char32_t c;
+-        U16_NEXT(characters, i, characters.size(), c); // Increments i.
+-        if (first ? !isValidNameStart(c) : !isValidNamePart(c))
+-            return false;
+-    }
+-
+-    return true;
+-}
+-
+-template<typename CharType>
+-static inline bool NODELETE isValidNameASCII(std::span<const CharType> characters)
+-{
+-    CharType c = characters[0];
+-    if (!(isASCIIAlpha(c) || c == ':' || c == '_'))
+-        return false;
+-
+-    for (size_t i = 1; i < characters.size(); ++i) {
+-        c = characters[i];
+-        if (!(isASCIIAlphanumeric(c) || c == ':' || c == '_' || c == '-' || c == '.'))
+-            return false;
+-    }
+-
+-    return true;
+-}
+-
+-static bool NODELETE isValidNameASCIIWithoutColon(std::span<const Latin1Character> characters)
+-{
+-    auto c = characters.front();
+-    if (!(isASCIIAlpha(c) || c == '_'))
+-        return false;
+-
+-    for (size_t i = 1; i < characters.size(); ++i) {
+-        c = characters[i];
+-        if (!(isASCIIAlphanumeric(c) || c == '_' || c == '-' || c == '.'))
+-            return false;
+-    }
+-
+-    return true;
+-}
+-
+-bool Document::isValidName(const String& name)
+-{
+-    unsigned length = name.length();
+-    if (!length)
+-        return false;
+-
+-    if (name.is8Bit()) {
+-        auto characters = name.span8();
+-
+-        if (isValidNameASCII(characters))
+-            return true;
+-
+-        return isValidNameNonASCII(characters);
+-    }
+-
+-    auto characters = name.span16();
+-
+-    if (isValidNameASCII(characters))
+-        return true;
+-
+-    return isValidNameNonASCII(characters);
+-}
+-
+-ExceptionOr<std::pair<AtomString, AtomString>> Document::parseQualifiedName(const AtomString& qualifiedName)
+-{
+-    unsigned length = qualifiedName.length();
+-
+-    if (!length)
+-        return Exception { ExceptionCode::InvalidCharacterError };
+-
+-    bool nameStart = true;
+-    bool sawColon = false;
+-    unsigned colonPosition = 0;
+-
+-    bool isValidLocalName = qualifiedName.is8Bit() && isValidNameASCIIWithoutColon(qualifiedName.span8());
+-    if (isValidLocalName) [[likely]]
+-        return std::pair<AtomString, AtomString> { { }, { qualifiedName } };
+-
+-    for (unsigned i = 0; i < length; ) {
+-        char32_t c;
+-        U16_NEXT(qualifiedName, i, length, c);
+-        if (c == ':') {
+-            if (sawColon)
+-                return Exception { ExceptionCode::InvalidCharacterError, makeString("Unexpected colon in qualified name '"_s, qualifiedName, '\'') };
+-            nameStart = true;
+-            sawColon = true;
+-            colonPosition = i - 1;
+-        } else if (nameStart) {
+-            if (!isValidNameStart(c))
+-                return Exception { ExceptionCode::InvalidCharacterError, makeString("Invalid qualified name start in '"_s, qualifiedName, '\'') };
+-            nameStart = false;
+-        } else {
+-            if (!isValidNamePart(c))
+-                return Exception { ExceptionCode::InvalidCharacterError, makeString("Invalid qualified name part in '"_s, qualifiedName, '\'') };
+-        }
+-    }
+-
+-    if (!sawColon)
+-        return std::pair<AtomString, AtomString> { { }, { qualifiedName } };
+-
+-    if (!colonPosition || length - colonPosition <= 1)
+-        return Exception { ExceptionCode::InvalidCharacterError, makeString("Namespace in qualified name '"_s, qualifiedName, "' is too short"_s) };
+-
+-    return std::pair<AtomString, AtomString> { StringView { qualifiedName }.left(colonPosition).toAtomString(), StringView { qualifiedName }.substring(colonPosition + 1).toAtomString() };
+-}
+-
+-ExceptionOr<QualifiedName> Document::parseQualifiedName(const AtomString& namespaceURI, const AtomString& qualifiedName)
+-{
+-    auto parseResult = parseQualifiedName(qualifiedName);
+-    if (parseResult.hasException())
+-        return parseResult.releaseException();
+-    auto parsedPieces = parseResult.releaseReturnValue();
+-    return QualifiedName { parsedPieces.first, parsedPieces.second, namespaceURI };
+-}
+-
+ void Document::setDecoder(RefPtr<TextResourceDecoder>&& decoder)
+ {
+     m_decoder = WTF::move(decoder);
+@@ -8173,18 +7992,18 @@ ScriptModuleLoader& Document::ensureModuleLoader()
+ 
+ ExceptionOr<Ref<Attr>> Document::createAttribute(const AtomString& localName)
+ {
+-    if (!isValidName(localName))
+-        return Exception { ExceptionCode::InvalidCharacterError, makeString("Invalid qualified name: '"_s, localName, '\'') };
++    if (!NameValidation::isValidAttributeName(localName))
++        return Exception { ExceptionCode::InvalidCharacterError, makeString("Invalid attribute name: '"_s, localName, '\'') };
+     return Attr::create(*this, QualifiedName { nullAtom(), isHTMLDocument() ? localName.convertToASCIILowercase() : localName, nullAtom() }, emptyAtom());
+ }
+ 
+ ExceptionOr<Ref<Attr>> Document::createAttributeNS(const AtomString& namespaceURI, const AtomString& qualifiedName, bool shouldIgnoreNamespaceChecks)
+ {
+-    auto parseResult = parseQualifiedName(namespaceURI, qualifiedName);
++    auto parseResult = NameValidation::parseQualifiedAttributeName(namespaceURI, qualifiedName);
+     if (parseResult.hasException())
+         return parseResult.releaseException();
+     QualifiedName parsedName { parseResult.releaseReturnValue() };
+-    if (!shouldIgnoreNamespaceChecks && !hasValidNamespaceForAttributes(parsedName))
++    if (!shouldIgnoreNamespaceChecks && !NameValidation::hasValidNamespaceForAttributes(parsedName))
+         return Exception { ExceptionCode::NamespaceError };
+     return Attr::create(*this, parsedName, emptyAtom());
+ }
+diff --git a/Source/WebCore/dom/Document.h b/Source/WebCore/dom/Document.h
+index f83a1438ca9c5..032d396cbac83 100644
+--- a/Source/WebCore/dom/Document.h
++++ b/Source/WebCore/dom/Document.h
+@@ -1250,19 +1250,6 @@ class Document
+     void setSiteForCookies(const URL& url) { m_siteForCookies = url; }
+     bool isSameSiteForCookies(const URL&) const;
+ 
+-    // The following implements the rule from HTML 4 for what valid names are.
+-    // To get this right for all the XML cases, we probably have to improve this or move it
+-    // and make it sensitive to the type of document.
+-    static bool NODELETE isValidName(const String&);
+-
+-    // The following breaks a qualified name into a prefix and a local name.
+-    // It also does a validity check, and returns an error if the qualified name is invalid.
+-    static ExceptionOr<std::pair<AtomString, AtomString>> parseQualifiedName(const AtomString& qualifiedName);
+-    static ExceptionOr<QualifiedName> parseQualifiedName(const AtomString& namespaceURI, const AtomString& qualifiedName);
+-
+-    // Checks to make sure prefix and namespace do not conflict (per DOM Core 3)
+-    static bool hasValidNamespaceForElements(const QualifiedName&);
+-    static bool hasValidNamespaceForAttributes(const QualifiedName&);
+ 
+     // This is the "HTML body element" as defined by CSSOM View spec, the first body child of the
+     // document element. See http://dev.w3.org/csswg/cssom-view/#the-html-body-element.
+diff --git a/Source/WebCore/dom/Element.cpp b/Source/WebCore/dom/Element.cpp
+index 6a52b70ca5a5e..0e29084416c33 100644
+--- a/Source/WebCore/dom/Element.cpp
++++ b/Source/WebCore/dom/Element.cpp
+@@ -107,6 +107,7 @@
+ #include "Logging.h"
+ #include "MutationObserverInterestGroup.h"
+ #include "MutationRecord.h"
++#include "NameValidation.h"
+ #include "NodeInlines.h"
+ #include "NodeName.h"
+ #include "NodeRenderStyle.h"
+@@ -2119,8 +2120,8 @@ ALWAYS_INLINE unsigned Element::validateAttributeIndex(unsigned index, const Qua
+ // https://dom.spec.whatwg.org/#dom-element-toggleattribute
+ ExceptionOr<bool> Element::toggleAttribute(const AtomString& qualifiedName, std::optional<bool> force)
+ {
+-    if (!Document::isValidName(qualifiedName))
+-        return Exception { ExceptionCode::InvalidCharacterError, makeString("Invalid qualified name: '"_s, qualifiedName, '\'') };
++    if (!NameValidation::isValidAttributeName(qualifiedName))
++        return Exception { ExceptionCode::InvalidCharacterError, makeString("Invalid attribute name: '"_s, qualifiedName, '\'') };
+ 
+     synchronizeAttribute(qualifiedName);
+ 
+@@ -2148,8 +2149,8 @@ ExceptionOr<void> Element::setAttribute(const AtomString& qualifiedName, const A
+ 
+ ExceptionOr<void> Element::setAttribute(const AtomString& qualifiedName, const TrustedTypeOrString& value)
+ {
+-    if (!Document::isValidName(qualifiedName))
+-        return Exception { ExceptionCode::InvalidCharacterError, makeString("Invalid qualified name: '"_s, qualifiedName, '\'') };
++    if (!NameValidation::isValidAttributeName(qualifiedName))
++        return Exception { ExceptionCode::InvalidCharacterError, makeString("Invalid attribute name: '"_s, qualifiedName, '\'') };
+ 
+     synchronizeAttribute(qualifiedName);
+     auto caseAdjustedQualifiedName = shouldIgnoreAttributeCase(*this) ? qualifiedName.convertToASCIILowercase() : qualifiedName;
+@@ -3899,17 +3900,6 @@ ExceptionOr<Ref<Attr>> Element::removeAttributeNode(Attr& attr)
+     return oldAttrNode;
+ }
+ 
+-ExceptionOr<QualifiedName> Element::parseAttributeName(const AtomString& namespaceURI, const AtomString& qualifiedName)
+-{
+-    auto parseResult = Document::parseQualifiedName(namespaceURI, qualifiedName);
+-    if (parseResult.hasException())
+-        return parseResult.releaseException();
+-    QualifiedName parsedAttributeName { parseResult.releaseReturnValue() };
+-    if (!Document::hasValidNamespaceForAttributes(parsedAttributeName))
+-        return Exception { ExceptionCode::NamespaceError };
+-    return parsedAttributeName;
+-}
+-
+ ExceptionOr<void> Element::setAttributeNS(const AtomString& namespaceURI, const AtomString& qualifiedName, const AtomString& value)
+ {
+     return setAttributeNS(namespaceURI, qualifiedName, TrustedTypeOrString { value });
+@@ -3917,13 +3907,15 @@ ExceptionOr<void> Element::setAttributeNS(const AtomString& namespaceURI, const
+ 
+ ExceptionOr<void> Element::setAttributeNS(const AtomString& namespaceURI, const AtomString& qualifiedName, const TrustedTypeOrString& value)
+ {
+-    auto result = parseAttributeName(namespaceURI, qualifiedName);
+-    if (result.hasException())
+-        return result.releaseException();
++    auto parseResult = NameValidation::parseQualifiedAttributeName(namespaceURI, qualifiedName);
++    if (parseResult.hasException())
++        return parseResult.releaseException();
++    QualifiedName parsedAttributeName { parseResult.releaseReturnValue() };
++    if (!NameValidation::hasValidNamespaceForAttributes(parsedAttributeName))
++        return Exception { ExceptionCode::NamespaceError };
+     if (!document().settings().trustedTypesEnabled())
+-        setAttribute(result.releaseReturnValue(), std::get<AtomString>(value));
++        setAttribute(parsedAttributeName, std::get<AtomString>(value));
+     else {
+-        QualifiedName parsedAttributeName = result.returnValue();
+         AttributeTypeAndSink type;
+         if (document().contextDocument().requiresTrustedTypes())
+             type = trustedTypeForAttribute(nodeName(), parsedAttributeName.localName(), this->namespaceURI(), parsedAttributeName.namespaceURI());
+@@ -3932,7 +3924,7 @@ ExceptionOr<void> Element::setAttributeNS(const AtomString& namespaceURI, const
+         if (compliantValue.hasException())
+             return compliantValue.releaseException();
+ 
+-        setAttribute(result.releaseReturnValue(), compliantValue.releaseReturnValue());
++        setAttribute(parsedAttributeName, compliantValue.releaseReturnValue());
+     }
+ 
+     return { };
+diff --git a/Source/WebCore/dom/Element.h b/Source/WebCore/dom/Element.h
+index 93cc3be8fe1dd..8f73d1d669148 100644
+--- a/Source/WebCore/dom/Element.h
++++ b/Source/WebCore/dom/Element.h
+@@ -276,7 +276,6 @@ class Element : public ContainerNode {
+     WEBCORE_EXPORT ExceptionOr<void> setAttribute(const AtomString& qualifiedName, const AtomString& value);
+     ExceptionOr<void> setAttribute(const AtomString& qualifiedName, const TrustedTypeOrString& value);
+     unsigned validateAttributeIndex(unsigned index, const QualifiedName& qname) const;
+-    static ExceptionOr<QualifiedName> parseAttributeName(const AtomString& namespaceURI, const AtomString& qualifiedName);
+     WEBCORE_EXPORT ExceptionOr<void> setAttributeNS(const AtomString& namespaceURI, const AtomString& qualifiedName, const AtomString& value);
+     ExceptionOr<void> setAttributeNS(const AtomString& namespaceURI, const AtomString& qualifiedName, const TrustedTypeOrString& value);
+ 
+diff --git a/Source/WebCore/dom/NameValidation.cpp b/Source/WebCore/dom/NameValidation.cpp
+new file mode 100644
+index 0000000000000..dcb6c5756cad9
+--- /dev/null
++++ b/Source/WebCore/dom/NameValidation.cpp
+@@ -0,0 +1,269 @@
++/*
++ * Copyright (C) 2025 Apple Inc. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS''
++ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
++ * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS
++ * BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
++ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
++ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
++ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
++ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
++ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
++ * THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#include "config.h"
++#include "NameValidation.h"
++
++#include "CommonAtomStrings.h"
++#include "ExceptionOr.h"
++#include "QualifiedName.h"
++#include "XMLNSNames.h"
++#include "XMLNames.h"
++#include <wtf/text/MakeString.h>
++#include <wtf/text/StringView.h>
++
++namespace WebCore::NameValidation {
++
++// https://dom.spec.whatwg.org/#validate-and-extract
++
++static constexpr bool isInvalidAttributeNameCharacter(char16_t c)
++{
++    return !c || isASCIIWhitespace(c) || c == '/' || c == '>' || c == '=';
++}
++
++static constexpr bool isInvalidElementNameCharacterAfterAlphaStart(char16_t c)
++{
++    return !c || isASCIIWhitespace(c) || c == '/' || c == '>';
++}
++
++static constexpr bool isValidElementNameContinuationCharacter(char16_t c)
++{
++    return isASCIIAlphanumeric(c) || c == '-' || c == '.' || c == ':' || c == '_' || !isASCII(c);
++}
++
++static constexpr bool isInvalidNamespacePrefixCharacter(char16_t c)
++{
++    return !c || isASCIIWhitespace(c) || c == '/' || c == '>';
++}
++
++static constexpr bool isInvalidDoctypeNameCharacter(char16_t c)
++{
++    return !c || isASCIIWhitespace(c) || c == '>';
++}
++
++// https://dom.spec.whatwg.org/#valid-element-name
++bool isValidElementName(StringView name)
++{
++    if (name.isEmpty())
++        return false;
++
++    auto firstCharacter = name[0];
++
++    if (isASCIIAlpha(firstCharacter)) {
++        for (unsigned i = 1; i < name.length(); ++i) {
++            if (isInvalidElementNameCharacterAfterAlphaStart(name[i]))
++                return false;
++        }
++        return true;
++    }
++
++    if (firstCharacter == ':' || firstCharacter == '_' || firstCharacter >= 0x80) {
++        for (unsigned i = 1; i < name.length(); ++i) {
++            if (!isValidElementNameContinuationCharacter(name[i]))
++                return false;
++        }
++        return true;
++    }
++
++    return false;
++}
++
++bool isValidElementName(const QualifiedName& name)
++{
++    return isValidElementName(name.localName());
++}
++
++// https://dom.spec.whatwg.org/#valid-attribute-name
++bool isValidAttributeName(StringView name)
++{
++    if (name.isEmpty())
++        return false;
++
++    for (auto codeUnit : name.codeUnits()) {
++        if (isInvalidAttributeNameCharacter(codeUnit))
++            return false;
++    }
++    return true;
++}
++
++// https://dom.spec.whatwg.org/#valid-namespace-prefix
++bool isValidNamespacePrefix(StringView prefix)
++{
++    if (prefix.isEmpty())
++        return false;
++
++    for (auto codeUnit : prefix.codeUnits()) {
++        if (isInvalidNamespacePrefixCharacter(codeUnit))
++            return false;
++    }
++    return true;
++}
++
++// https://dom.spec.whatwg.org/#valid-doctype-name
++bool isValidDoctypeName(StringView name)
++{
++    for (auto codeUnit : name.codeUnits()) {
++        if (isInvalidDoctypeNameCharacter(codeUnit))
++            return false;
++    }
++    return true;
++}
++
++static inline bool isValidASCIIXMLName(StringView name)
++{
++    if (name.isEmpty())
++        return false;
++
++    auto firstCharacter = name[0];
++    if (!(isASCIIAlpha(firstCharacter) || firstCharacter == ':' || firstCharacter == '_'))
++        return false;
++
++    for (unsigned i = 1; i < name.length(); ++i) {
++        auto c = name[i];
++        if (!(isASCIIAlphanumeric(c) || c == ':' || c == '_' || c == '-' || c == '.'))
++            return false;
++    }
++    return true;
++}
++
++// https://www.w3.org/TR/xml/#NT-NameStartChar
++// NameStartChar ::= ":" | [A-Z] | "_" | [a-z] | [#xC0-#xD6] | [#xD8-#xF6] | [#xF8-#x2FF] | [#x370-#x37D] | [#x37F-#x1FFF] | [#x200C-#x200D] | [#x2070-#x218F] | [#x2C00-#x2FEF] | [#x3001-#xD7FF] | [#xF900-#xFDCF] | [#xFDF0-#xFFFD] | [#x10000-#xEFFFF]
++static inline bool isValidXMLNameStart(char32_t c)
++{
++    return c == ':' || isASCIIAlpha(c) || c == '_' || (c >= 0x00C0 && c <= 0x00D6)
++        || (c >= 0x00D8 && c <= 0x00F6) || (c >= 0x00F8 && c <= 0x02FF) || (c >= 0x0370 && c <= 0x037D) || (c >= 0x037F && c <= 0x1FFF)
++        || (c >= 0x200C && c <= 0x200D) || (c >= 0x2070 && c <= 0x218F) || (c >= 0x2C00 && c <= 0x2FEF) || (c >= 0x3001 && c <= 0xD7FF)
++        || (c >= 0xF900 && c <= 0xFDCF) || (c >= 0xFDF0 && c <= 0xFFFD) || (c >= 0x10000 && c <= 0xEFFFF);
++}
++
++// https://www.w3.org/TR/xml/#NT-NameChar
++// NameChar ::= NameStartChar | "-" | "." | [0-9] | #xB7 | [#x0300-#x036F] | [#x203F-#x2040]
++static inline bool isValidXMLNamePart(char32_t c)
++{
++    return isValidXMLNameStart(c) || c == '-' || c == '.' || isASCIIDigit(c) || c == 0x00B7
++        || (c >= 0x0300 && c <= 0x036F) || (c >= 0x203F && c <= 0x2040);
++}
++
++// https://www.w3.org/TR/xml/#NT-Name
++bool isValidXMLName(StringView name)
++{
++    if (isValidASCIIXMLName(name))
++        return true;
++
++    bool isFirst = true;
++    for (auto codePoint : name.codePoints()) {
++        if (isFirst) {
++            if (!isValidXMLNameStart(codePoint))
++                return false;
++            isFirst = false;
++        } else {
++            if (!isValidXMLNamePart(codePoint))
++                return false;
++        }
++    }
++    return !isFirst; // false if empty (no characters processed)
++}
++
++enum class QualifiedNameType : bool { Element, Attribute };
++
++static ExceptionOr<std::pair<AtomString, AtomString>> parseQualifiedNameToPair(const AtomString& qualifiedName, QualifiedNameType type)
++{
++    if (qualifiedName.isEmpty())
++        return Exception { ExceptionCode::InvalidCharacterError };
++
++    auto firstColonPosition = qualifiedName.find(':');
++    if (firstColonPosition == notFound) {
++        bool isValidLocal = type == QualifiedNameType::Element
++            ? isValidElementName(qualifiedName)
++            : isValidAttributeName(qualifiedName);
++        if (!isValidLocal)
++            return Exception { ExceptionCode::InvalidCharacterError, makeString("Invalid name: '"_s, qualifiedName, '\'') };
++        return std::pair<AtomString, AtomString> { nullAtom(), qualifiedName };
++    }
++
++    auto prefix = StringView { qualifiedName }.left(firstColonPosition);
++    if (!isValidNamespacePrefix(prefix))
++        return Exception { ExceptionCode::InvalidCharacterError, makeString("Invalid namespace prefix in '"_s, qualifiedName, '\'') };
++
++    auto localName = StringView { qualifiedName }.substring(firstColonPosition + 1);
++
++    if (localName.isEmpty())
++        return Exception { ExceptionCode::InvalidCharacterError, makeString("Invalid local name in '"_s, qualifiedName, '\'') };
++
++    bool isValidLocal = type == QualifiedNameType::Element
++        ? isValidElementName(localName)
++        : isValidAttributeName(localName);
++    if (!isValidLocal)
++        return Exception { ExceptionCode::InvalidCharacterError, makeString("Invalid local name in '"_s, qualifiedName, '\'') };
++
++    return std::pair<AtomString, AtomString> { prefix.toAtomString(), localName.toAtomString() };
++}
++
++ExceptionOr<QualifiedName> parseQualifiedElementName(const AtomString& namespaceURI, const AtomString& qualifiedName)
++{
++    auto parseResult = parseQualifiedNameToPair(qualifiedName, QualifiedNameType::Element);
++    if (parseResult.hasException())
++        return parseResult.releaseException();
++    auto [prefix, localName] = parseResult.releaseReturnValue();
++    return QualifiedName { prefix, localName, namespaceURI };
++}
++
++ExceptionOr<QualifiedName> parseQualifiedAttributeName(const AtomString& namespaceURI, const AtomString& qualifiedName)
++{
++    auto parseResult = parseQualifiedNameToPair(qualifiedName, QualifiedNameType::Attribute);
++    if (parseResult.hasException())
++        return parseResult.releaseException();
++    auto [prefix, localName] = parseResult.releaseReturnValue();
++    return QualifiedName { prefix, localName, namespaceURI };
++}
++
++ExceptionOr<std::pair<AtomString, AtomString>> parseQualifiedAttributeName(const AtomString& qualifiedName)
++{
++    return parseQualifiedNameToPair(qualifiedName, QualifiedNameType::Attribute);
++}
++
++// These checks are from DOM Core Level 2, createElementNS
++// http://www.w3.org/TR/DOM-Level-2-Core/core.html#ID-DocCrElNS
++bool hasValidNamespaceForElements(const QualifiedName& qName)
++{
++    if (!qName.prefix().isEmpty() && qName.namespaceURI().isNull()) // createElementNS(null, "html:div")
++        return false;
++    if (qName.prefix() == xmlAtom() && qName.namespaceURI() != XMLNames::xmlNamespaceURI) // createElementNS("http://www.example.com", "xml:lang")
++        return false;
++
++    // Required by DOM Level 3 Core and unspecified by DOM Level 2 Core:
++    // http://www.w3.org/TR/2004/REC-DOM-Level-3-Core-20040407/core.html#ID-DocCrElNS
++    // createElementNS("http://www.w3.org/2000/xmlns/", "foo:bar"), createElementNS(null, "xmlns:bar"), createElementNS(null, "xmlns")
++    if (qName.prefix() == xmlnsAtom() || (qName.prefix().isEmpty() && qName.localName() == xmlnsAtom()))
++        return qName.namespaceURI() == XMLNSNames::xmlnsNamespaceURI;
++    return qName.namespaceURI() != XMLNSNames::xmlnsNamespaceURI;
++}
++
++bool hasValidNamespaceForAttributes(const QualifiedName& qName)
++{
++    return hasValidNamespaceForElements(qName);
++}
++
++} // namespace WebCore::NameValidation
+diff --git a/Source/WebCore/dom/NameValidation.h b/Source/WebCore/dom/NameValidation.h
+new file mode 100644
+index 0000000000000..5f0883196c796
+--- /dev/null
++++ b/Source/WebCore/dom/NameValidation.h
+@@ -0,0 +1,64 @@
++/*
++ * Copyright (C) 2025 Apple Inc. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS''
++ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
++ * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS
++ * BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
++ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
++ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
++ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
++ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
++ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
++ * THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#include <utility>
++#include <wtf/Forward.h>
++
++namespace WebCore {
++
++class QualifiedName;
++template<typename> class ExceptionOr;
++
++// https://dom.spec.whatwg.org/#validate-and-extract
++namespace NameValidation {
++
++// https://dom.spec.whatwg.org/#valid-element-name
++bool isValidElementName(StringView);
++bool isValidElementName(const QualifiedName&);
++
++// https://dom.spec.whatwg.org/#valid-attribute-name
++bool isValidAttributeName(StringView);
++
++// https://dom.spec.whatwg.org/#valid-namespace-prefix
++bool isValidNamespacePrefix(StringView);
++
++// https://dom.spec.whatwg.org/#valid-doctype-name
++bool isValidDoctypeName(StringView);
++
++// https://www.w3.org/TR/xml/#NT-Name - used by createProcessingInstruction
++bool isValidXMLName(StringView);
++
++ExceptionOr<QualifiedName> parseQualifiedElementName(const AtomString& namespaceURI, const AtomString& qualifiedName);
++ExceptionOr<QualifiedName> parseQualifiedAttributeName(const AtomString& namespaceURI, const AtomString& qualifiedName);
++ExceptionOr<std::pair<AtomString, AtomString>> parseQualifiedAttributeName(const AtomString& qualifiedName);
++
++bool hasValidNamespaceForElements(const QualifiedName&);
++bool hasValidNamespaceForAttributes(const QualifiedName&);
++
++} // namespace NameValidation
++
++} // namespace WebCore
+diff --git a/Source/WebCore/dom/Node.cpp b/Source/WebCore/dom/Node.cpp
+index 09b7d89309799..b80f1fc9d0ca1 100644
+--- a/Source/WebCore/dom/Node.cpp
++++ b/Source/WebCore/dom/Node.cpp
+@@ -63,6 +63,7 @@
+ #include "Logging.h"
+ #include "MouseEventTypes.h"
+ #include "MutationEvent.h"
++#include "NameValidation.h"
+ #include "NodeName.h"
+ #include "NodeRareDataInlines.h"
+ #include "NodeRenderStyle.h"
+@@ -1143,7 +1144,7 @@ ExceptionOr<void> Node::checkSetPrefix(const AtomString& prefix)
+     // Perform error checking as required by spec for setting Node.prefix. Used by
+     // Element::setPrefix() and Attr::setPrefix()
+ 
+-    if (!prefix.isEmpty() && !Document::isValidName(prefix))
++    if (!prefix.isEmpty() && !NameValidation::isValidNamespacePrefix(prefix))
+         return Exception { ExceptionCode::InvalidCharacterError };
+ 
+     // FIXME: Raise NamespaceError if prefix is malformed per the Namespaces in XML specification.
+diff --git a/Source/WebCore/dom/ProcessingInstruction.cpp b/Source/WebCore/dom/ProcessingInstruction.cpp
+index 8b12b37d51879..93a8064bf7b9a 100644
+--- a/Source/WebCore/dom/ProcessingInstruction.cpp
++++ b/Source/WebCore/dom/ProcessingInstruction.cpp
+@@ -30,6 +30,7 @@
+ #include "DocumentInlines.h"
+ #include "DocumentResourceLoader.h"
+ #include "DocumentView.h"
++#include "FrameDestructionObserverInlines.h"
+ #include "FrameLoader.h"
+ #include "LocalFrame.h"
+ #include "MediaQueryParser.h"
+diff --git a/Source/WebCore/editing/EditorCommand.cpp b/Source/WebCore/editing/EditorCommand.cpp
+index 81bfc31e74ef8..0108c92902442 100644
+--- a/Source/WebCore/editing/EditorCommand.cpp
++++ b/Source/WebCore/editing/EditorCommand.cpp
+@@ -54,6 +54,7 @@
+ #include "LocalFrameInlines.h"
+ #include "LocalFrameView.h"
+ #include "MutableStyleProperties.h"
++#include "NameValidation.h"
+ #include "PagePasteboardContext.h"
+ #include "Pasteboard.h"
+ #include "Range.h"
+@@ -419,12 +420,11 @@ static bool executeFormatBlock(LocalFrame& frame, Event*, EditorCommandSource, c
+     else
+         tagName = AtomString { WTF::move(lowercaseValue) };
+ 
+-    auto qualifiedTagName = Document::parseQualifiedName(xhtmlNamespaceURI, tagName);
+-    if (qualifiedTagName.hasException())
++    if (!NameValidation::isValidElementName(tagName))
+         return false;
+ 
+     ASSERT(frame.document());
+-    auto command = FormatBlockCommand::create(*frame.document(), qualifiedTagName.releaseReturnValue());
++    auto command = FormatBlockCommand::create(*frame.document(), QualifiedName { nullAtom(), WTF::move(tagName), xhtmlNamespaceURI });
+     command->apply();
+     return command->didApply();
+ }
+diff --git a/Source/WebCore/svg/animation/SVGSMILElement.cpp b/Source/WebCore/svg/animation/SVGSMILElement.cpp
+index 0282e384409cb..b1fc7cfccc5f2 100644
+--- a/Source/WebCore/svg/animation/SVGSMILElement.cpp
++++ b/Source/WebCore/svg/animation/SVGSMILElement.cpp
+@@ -35,6 +35,7 @@
+ #include "EventSender.h"
+ #include "FloatConversion.h"
+ #include "LocalFrameView.h"
++#include "NameValidation.h"
+ #include "NodeName.h"
+ #include "Page.h"
+ #include "SMILTimeContainer.h"
+@@ -214,7 +215,7 @@ bool SVGSMILElement::hasPresentationalHintsForAttribute(const QualifiedName& nam
+ 
+ inline QualifiedName SVGSMILElement::constructAttributeName() const
+ {
+-    auto parseResult = Document::parseQualifiedName(attributeWithoutSynchronization(SVGNames::attributeNameAttr));
++    auto parseResult = NameValidation::parseQualifiedAttributeName(attributeWithoutSynchronization(SVGNames::attributeNameAttr));
+     if (parseResult.hasException())
+         return anyQName();
+ 
+diff --git a/Source/WebCore/xml/parser/XMLDocumentParserLibxml2.cpp b/Source/WebCore/xml/parser/XMLDocumentParserLibxml2.cpp
+index 6a6a8c137662d..f580e14498b84 100644
+--- a/Source/WebCore/xml/parser/XMLDocumentParserLibxml2.cpp
++++ b/Source/WebCore/xml/parser/XMLDocumentParserLibxml2.cpp
+@@ -52,6 +52,7 @@
+ #include "LocalDOMWindow.h"
+ #include "LocalFrame.h"
+ #include "MIMETypeRegistry.h"
++#include "NameValidation.h"
+ #include "NodeDocument.h"
+ #include "NodeInlines.h"
+ #include "OriginAccessPatterns.h"
+@@ -764,11 +765,12 @@ static inline bool handleNamespaceAttributes(Vector<Attribute>& prefixedAttribut
+         if (xmlNamespace.prefix)
+             namespaceQName = makeAtomString("xmlns:"_s, toString(xmlNamespace.prefix));
+ 
+-        auto result = Element::parseAttributeName(XMLNSNames::xmlnsNamespaceURI, namespaceQName);
+-        if (result.hasException())
++        auto parseResult = NameValidation::parseQualifiedAttributeName(XMLNSNames::xmlnsNamespaceURI, namespaceQName);
++        if (parseResult.hasException())
++            return false;
++        QualifiedName attributeName { parseResult.releaseReturnValue() };
++        if (!NameValidation::hasValidNamespaceForAttributes(attributeName))
+             return false;
+-
+-        QualifiedName attributeName = result.releaseReturnValue();
+         if (attributeName == HTMLNames::customelementregistryAttr)
+             shouldUseNullCustomElementRegistry = true;
+ 
+@@ -796,11 +798,12 @@ static inline bool handleElementAttributes(Vector<Attribute>& prefixedAttributes
+         AtomString attrURI = attrPrefix.isEmpty() ? nullAtom() : toAtomString(attribute.uri);
+         AtomString attrQName = attrPrefix.isEmpty() ? toAtomString(attribute.localname) : makeAtomString(attrPrefix, ':', toString(attribute.localname));
+ 
+-        auto result = Element::parseAttributeName(attrURI, attrQName);
+-        if (result.hasException())
++        auto parseResult = NameValidation::parseQualifiedAttributeName(attrURI, attrQName);
++        if (parseResult.hasException())
++            return false;
++        QualifiedName attributeName { parseResult.releaseReturnValue() };
++        if (!NameValidation::hasValidNamespaceForAttributes(attributeName))
+             return false;
+-
+-        QualifiedName attributeName = result.releaseReturnValue();
+         if (attributeName == HTMLNames::customelementregistryAttr)
+             shouldUseNullCustomElementRegistry = true;
+ 

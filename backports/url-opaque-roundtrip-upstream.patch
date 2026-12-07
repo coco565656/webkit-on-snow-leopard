@@ -1,0 +1,704 @@
+From 4aee10c2202aa5e2012f612ea1b626f4e02b3ca4 Mon Sep 17 00:00:00 2001
+From: Anne van Kesteren <annevk@annevk.nl>
+Date: Fri, 14 Mar 2025 02:17:44 -0700
+Subject: [PATCH] Ensure opaque URL paths always roundtrip
+ https://bugs.webkit.org/show_bug.cgi?id=289160 rdar://146848690
+
+Reviewed by Alex Christensen.
+
+Instead of attempting to account for opaque paths sometimes ending in
+spaces in the API implementation and failing because that did not
+account for serialization, this new approach always percent-encodes the
+final space of the path. This is thought to be the least invasive
+change that is hopefully web-compatible. This is standardized here:
+https://github.com/whatwg/url/pull/844
+
+Test changes are upstreamed here:
+https://github.com/web-platform-tests/wpt/pull/51129
+
+* LayoutTests/fast/events/popup-blocked-from-unique-frame-via-window-open-named-sibling-frame-expected.txt:
+* LayoutTests/http/tests/security/no-popup-from-sandbox-top-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/url/a-element-origin-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/url/a-element-origin-xhtml-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/url/a-element-xhtml_exclude=(file_javascript_mailto)-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/url/a-element_exclude=(file_javascript_mailto)-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/url/resources/setters_tests.json:
+* LayoutTests/imported/w3c/web-platform-tests/url/resources/urltestdata.json:
+* LayoutTests/imported/w3c/web-platform-tests/url/url-constructor.any.worker_exclude=(file_javascript_mailto)-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/url/url-constructor.any_exclude=(file_javascript_mailto)-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/url/url-origin.any-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/url/url-origin.any.worker-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/url/url-setters-a-area.window-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/url/url-setters.any.worker_exclude=(file_javascript_mailto)-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/url/url-setters.any_exclude=(file_javascript_mailto)-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/url/urlsearchparams-delete.any-expected.txt:
+* LayoutTests/imported/w3c/web-platform-tests/url/urlsearchparams-delete.any.js:
+(test):
+* LayoutTests/imported/w3c/web-platform-tests/url/urlsearchparams-delete.any.worker-expected.txt:
+* Source/WTF/wtf/URL.cpp:
+(WTF::URL::removeFragmentIdentifier):
+(WTF::URL::removeQueryAndFragmentIdentifier):
+(WTF::URL::setQuery):
+(WTF::URL::maybeTrimTrailingSpacesFromOpaquePath): Deleted.
+* Source/WTF/wtf/URL.h:
+* Source/WTF/wtf/URLParser.cpp:
+(WTF::URLParser::parse):
+
+Canonical link: https://commits.webkit.org/292146@main
+---
+ ...ndow-open-named-sibling-frame-expected.txt |   2 +-
+ .../no-popup-from-sandbox-top-expected.txt    |   2 +-
+ .../url/a-element-origin-expected.txt         |   8 ++
+ .../url/a-element-origin-xhtml-expected.txt   |   8 ++
+ ...lude=(file_javascript_mailto)-expected.txt |   8 ++
+ ...lude=(file_javascript_mailto)-expected.txt |   8 ++
+ .../url/resources/setters_tests.json          |  32 ++---
+ .../url/resources/urltestdata.json            | 120 ++++++++++++++++++
+ ...lude=(file_javascript_mailto)-expected.txt |   8 ++
+ ...lude=(file_javascript_mailto)-expected.txt |   8 ++
+ .../url/url-origin.any-expected.txt           |   8 ++
+ .../url/url-origin.any.worker-expected.txt    |   8 ++
+ .../url-setters-a-area.window-expected.txt    |  16 +--
+ ...lude=(file_javascript_mailto)-expected.txt |   8 +-
+ ...lude=(file_javascript_mailto)-expected.txt |   8 +-
+ .../urlsearchparams-delete.any-expected.txt   |   4 +-
+ .../url/urlsearchparams-delete.any.js         |  12 +-
+ ...earchparams-delete.any.worker-expected.txt |   4 +-
+ Source/WTF/wtf/URL.cpp                        |  15 ---
+ Source/WTF/wtf/URL.h                          |   2 -
+ Source/WTF/wtf/URLParser.cpp                  |  10 ++
+ 21 files changed, 238 insertions(+), 61 deletions(-)
+
+diff --git a/LayoutTests/fast/events/popup-blocked-from-unique-frame-via-window-open-named-sibling-frame-expected.txt b/LayoutTests/fast/events/popup-blocked-from-unique-frame-via-window-open-named-sibling-frame-expected.txt
+index 1616034dcbaf8..26ece18c763ec 100644
+--- a/LayoutTests/fast/events/popup-blocked-from-unique-frame-via-window-open-named-sibling-frame-expected.txt
++++ b/LayoutTests/fast/events/popup-blocked-from-unique-frame-via-window-open-named-sibling-frame-expected.txt
+@@ -1,4 +1,4 @@
+-CONSOLE MESSAGE: Unsafe JavaScript attempt to initiate navigation for frame with URL 'about:blank' from frame with URL 'data:text/html,<script>console.log(window.open('about:blank', 'A') ?%20'FAIL'%20:%20'PASS');%3C/script%3E'. The frame attempting navigation is neither same-origin with the target, nor is it the target's parent or opener.
++CONSOLE MESSAGE: Unsafe JavaScript attempt to initiate navigation for frame with URL 'about:blank' from frame with URL 'data:text/html,<script>console.log(window.open('about:blank', 'A')%20?%20'FAIL'%20:%20'PASS');%3C/script%3E'. The frame attempting navigation is neither same-origin with the target, nor is it the target's parent or opener.
+ 
+ CONSOLE MESSAGE: PASS
+ 
+diff --git a/LayoutTests/http/tests/security/no-popup-from-sandbox-top-expected.txt b/LayoutTests/http/tests/security/no-popup-from-sandbox-top-expected.txt
+index 505092b126ca6..0bef44bec1ba7 100644
+--- a/LayoutTests/http/tests/security/no-popup-from-sandbox-top-expected.txt
++++ b/LayoutTests/http/tests/security/no-popup-from-sandbox-top-expected.txt
+@@ -1,4 +1,4 @@
+-CONSOLE MESSAGE: Unsafe JavaScript attempt to initiate navigation for frame with URL 'http://127.0.0.1:8000/security/no-popup-from-sandbox-top.html' from frame with URL 'data:text/html,       <script>       var win = window.open('about:blank', '_top');       console.log(win ?%20'FAIL'%20:%20'PASS');%20%20%20%20%20%20%20%3C/script%3E'. The frame attempting navigation of the top-level window is sandboxed, but the 'allow-top-navigation' flag is not set.
++CONSOLE MESSAGE: Unsafe JavaScript attempt to initiate navigation for frame with URL 'http://127.0.0.1:8000/security/no-popup-from-sandbox-top.html' from frame with URL 'data:text/html,       <script>       var win = window.open('about:blank', '_top');       console.log(win%20?%20'FAIL'%20:%20'PASS');%20%20%20%20%20%20%20%3C/script%3E'. The frame attempting navigation of the top-level window is sandboxed, but the 'allow-top-navigation' flag is not set.
+ 
+ CONSOLE MESSAGE: PASS
+ To run this test outside of DumpRenderTree, please disable your popup blocker!
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/url/a-element-origin-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/url/a-element-origin-expected.txt
+index ce6cdb2ced21f..86b58f7dbd232 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/url/a-element-origin-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/url/a-element-origin-expected.txt
+@@ -212,6 +212,14 @@ PASS Parsing origin: <//www.example2.com> against <http://www.example.com/test>
+ PASS Parsing origin: <http://ExAmPlE.CoM> against <http://other.com/>
+ PASS Parsing origin: <http://GOO​⁠﻿goo.com> against <http://other.com/>
+ PASS Parsing origin: <\0 http://example.com/ \r > against <about:blank>
++PASS Parsing origin: <non-special:opaque  > against <about:blank>
++PASS Parsing origin: <non-special:opaque  ?hi> against <about:blank>
++PASS Parsing origin: <non-special:opaque  #hi> against <about:blank>
++PASS Parsing origin: <non-special:opaque  x?hi> against <about:blank>
++PASS Parsing origin: <non-special:opaque  x#hi> against <about:blank>
++PASS Parsing origin: <non-special:opaque 		  	#hi> against <about:blank>
++PASS Parsing origin: <non-special:opaque 		  #hi> against <about:blank>
++PASS Parsing origin: <non-special:opaque		  \r #hi> against <about:blank>
+ PASS Parsing origin: <http://www.foo。bar.com> against <http://other.com/>
+ PASS Parsing origin: <https://x/�?�#�> against <about:blank>
+ PASS Parsing origin: <http://Ｇｏ.com> against <http://other.com/>
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/url/a-element-origin-xhtml-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/url/a-element-origin-xhtml-expected.txt
+index ce6cdb2ced21f..86b58f7dbd232 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/url/a-element-origin-xhtml-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/url/a-element-origin-xhtml-expected.txt
+@@ -212,6 +212,14 @@ PASS Parsing origin: <//www.example2.com> against <http://www.example.com/test>
+ PASS Parsing origin: <http://ExAmPlE.CoM> against <http://other.com/>
+ PASS Parsing origin: <http://GOO​⁠﻿goo.com> against <http://other.com/>
+ PASS Parsing origin: <\0 http://example.com/ \r > against <about:blank>
++PASS Parsing origin: <non-special:opaque  > against <about:blank>
++PASS Parsing origin: <non-special:opaque  ?hi> against <about:blank>
++PASS Parsing origin: <non-special:opaque  #hi> against <about:blank>
++PASS Parsing origin: <non-special:opaque  x?hi> against <about:blank>
++PASS Parsing origin: <non-special:opaque  x#hi> against <about:blank>
++PASS Parsing origin: <non-special:opaque 		  	#hi> against <about:blank>
++PASS Parsing origin: <non-special:opaque 		  #hi> against <about:blank>
++PASS Parsing origin: <non-special:opaque		  \r #hi> against <about:blank>
+ PASS Parsing origin: <http://www.foo。bar.com> against <http://other.com/>
+ PASS Parsing origin: <https://x/�?�#�> against <about:blank>
+ PASS Parsing origin: <http://Ｇｏ.com> against <http://other.com/>
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/url/a-element-xhtml_exclude=(file_javascript_mailto)-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/url/a-element-xhtml_exclude=(file_javascript_mailto)-expected.txt
+index 52603adb803af..6edd9808850d3 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/url/a-element-xhtml_exclude=(file_javascript_mailto)-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/url/a-element-xhtml_exclude=(file_javascript_mailto)-expected.txt
+@@ -236,6 +236,14 @@ PASS Parsing: <http://[:]> against <http://other.com/>
+ PASS Parsing: <http://GOO 　goo.com> against <http://other.com/>
+ PASS Parsing: <http://GOO​⁠﻿goo.com> against <http://other.com/>
+ PASS Parsing: <\0 http://example.com/ \r > against <about:blank>
++PASS Parsing: <non-special:opaque  > against <about:blank>
++PASS Parsing: <non-special:opaque  ?hi> against <about:blank>
++PASS Parsing: <non-special:opaque  #hi> against <about:blank>
++PASS Parsing: <non-special:opaque  x?hi> against <about:blank>
++PASS Parsing: <non-special:opaque  x#hi> against <about:blank>
++PASS Parsing: <non-special:opaque 		  	#hi> against <about:blank>
++PASS Parsing: <non-special:opaque 		  #hi> against <about:blank>
++PASS Parsing: <non-special:opaque		  \r #hi> against <about:blank>
+ PASS Parsing: <http://www.foo。bar.com> against <http://other.com/>
+ PASS Parsing: <http://﷐zyx.com> against <http://other.com/>
+ PASS Parsing: <http://%ef%b7%90zyx.com> against <http://other.com/>
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/url/a-element_exclude=(file_javascript_mailto)-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/url/a-element_exclude=(file_javascript_mailto)-expected.txt
+index 7316759bfa8e3..a8e5082c1d206 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/url/a-element_exclude=(file_javascript_mailto)-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/url/a-element_exclude=(file_javascript_mailto)-expected.txt
+@@ -237,6 +237,14 @@ PASS Parsing: <http://[:]> against <http://other.com/>
+ PASS Parsing: <http://GOO 　goo.com> against <http://other.com/>
+ PASS Parsing: <http://GOO​⁠﻿goo.com> against <http://other.com/>
+ PASS Parsing: <\0 http://example.com/ \r > against <about:blank>
++PASS Parsing: <non-special:opaque  > against <about:blank>
++PASS Parsing: <non-special:opaque  ?hi> against <about:blank>
++PASS Parsing: <non-special:opaque  #hi> against <about:blank>
++PASS Parsing: <non-special:opaque  x?hi> against <about:blank>
++PASS Parsing: <non-special:opaque  x#hi> against <about:blank>
++PASS Parsing: <non-special:opaque 		  	#hi> against <about:blank>
++PASS Parsing: <non-special:opaque 		  #hi> against <about:blank>
++PASS Parsing: <non-special:opaque		  \r #hi> against <about:blank>
+ PASS Parsing: <http://www.foo。bar.com> against <http://other.com/>
+ PASS Parsing: <http://﷐zyx.com> against <http://other.com/>
+ PASS Parsing: <http://%ef%b7%90zyx.com> against <http://other.com/>
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/url/resources/setters_tests.json b/LayoutTests/imported/w3c/web-platform-tests/url/resources/setters_tests.json
+index c47797c4d61c7..cf8a420caab8c 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/url/resources/setters_tests.json
++++ b/LayoutTests/imported/w3c/web-platform-tests/url/resources/setters_tests.json
+@@ -2241,12 +2241,12 @@
+             }
+         },
+         {
+-            "comment": "Drop trailing spaces from trailing opaque paths",
++            "comment": "Trailing spaces and opaque paths",
+             "href": "data:space ?query",
+             "new_value": "",
+             "expected": {
+-                "href": "data:space",
+-                "pathname": "space",
++                "href": "data:space%20",
++                "pathname": "space%20",
+                 "search": ""
+             }
+         },
+@@ -2254,17 +2254,17 @@
+             "href": "sc:space ?query",
+             "new_value": "",
+             "expected": {
+-                "href": "sc:space",
+-                "pathname": "space",
++                "href": "sc:space%20",
++                "pathname": "space%20",
+                 "search": ""
+             }
+         },
+         {
+-            "comment": "Do not drop trailing spaces from non-trailing opaque paths",
++            "comment": "Trailing spaces and opaque paths",
+             "href": "data:space  ?query#fragment",
+             "new_value": "",
+             "expected": {
+-                "href": "data:space  #fragment",
++                "href": "data:space %20#fragment",
+                 "search": ""
+             }
+         },
+@@ -2272,7 +2272,7 @@
+             "href": "sc:space  ?query#fragment",
+             "new_value": "",
+             "expected": {
+-                "href": "sc:space  #fragment",
++                "href": "sc:space %20#fragment",
+                 "search": ""
+             }
+         },
+@@ -2429,12 +2429,12 @@
+             }
+         },
+         {
+-            "comment": "Drop trailing spaces from trailing opaque paths",
++            "comment": "Trailing spaces and opaque paths",
+             "href": "data:space                                                                                                                                  #fragment",
+             "new_value": "",
+             "expected": {
+-                "href": "data:space",
+-                "pathname": "space",
++                "href": "data:space                                                                                                                                 %20",
++                "pathname": "space                                                                                                                                 %20",
+                 "hash": ""
+             }
+         },
+@@ -2442,17 +2442,17 @@
+             "href": "sc:space    #fragment",
+             "new_value": "",
+             "expected": {
+-                "href": "sc:space",
+-                "pathname": "space",
++                "href": "sc:space   %20",
++                "pathname": "space   %20",
+                 "hash": ""
+             }
+         },
+         {
+-            "comment": "Do not drop trailing spaces from non-trailing opaque paths",
++            "comment": "Trailing spaces and opaque paths",
+             "href": "data:space  ?query#fragment",
+             "new_value": "",
+             "expected": {
+-                "href": "data:space  ?query",
++                "href": "data:space %20?query",
+                 "hash": ""
+             }
+         },
+@@ -2460,7 +2460,7 @@
+             "href": "sc:space  ?query#fragment",
+             "new_value": "",
+             "expected": {
+-                "href": "sc:space  ?query",
++                "href": "sc:space %20?query",
+                 "hash": ""
+             }
+         },
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/url/resources/urltestdata.json b/LayoutTests/imported/w3c/web-platform-tests/url/resources/urltestdata.json
+index 214ed0852aa31..d1a06f6319d1b 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/url/resources/urltestdata.json
++++ b/LayoutTests/imported/w3c/web-platform-tests/url/resources/urltestdata.json
+@@ -3778,6 +3778,126 @@
+     "search": "",
+     "hash": ""
+   },
++  {
++    "input": "non-special:opaque  ",
++    "base": null,
++    "href": "non-special:opaque",
++    "origin": "null",
++    "protocol": "non-special:",
++    "username": "",
++    "password": "",
++    "host": "",
++    "hostname": "",
++    "port": "",
++    "pathname": "opaque",
++    "search": "",
++    "hash": ""
++  },
++  {
++    "input": "non-special:opaque  ?hi",
++    "base": null,
++    "href": "non-special:opaque %20?hi",
++    "origin": "null",
++    "protocol": "non-special:",
++    "username": "",
++    "password": "",
++    "host": "",
++    "hostname": "",
++    "port": "",
++    "pathname": "opaque %20",
++    "search": "?hi",
++    "hash": ""
++  },
++  {
++    "input": "non-special:opaque  #hi",
++    "base": null,
++    "href": "non-special:opaque %20#hi",
++    "origin": "null",
++    "protocol": "non-special:",
++    "username": "",
++    "password": "",
++    "host": "",
++    "hostname": "",
++    "port": "",
++    "pathname": "opaque %20",
++    "search": "",
++    "hash": "#hi"
++  },
++  {
++    "input": "non-special:opaque  x?hi",
++    "base": null,
++    "href": "non-special:opaque  x?hi",
++    "origin": "null",
++    "protocol": "non-special:",
++    "username": "",
++    "password": "",
++    "host": "",
++    "hostname": "",
++    "port": "",
++    "pathname": "opaque  x",
++    "search": "?hi",
++    "hash": ""
++  },
++  {
++    "input": "non-special:opaque  x#hi",
++    "base": null,
++    "href": "non-special:opaque  x#hi",
++    "origin": "null",
++    "protocol": "non-special:",
++    "username": "",
++    "password": "",
++    "host": "",
++    "hostname": "",
++    "port": "",
++    "pathname": "opaque  x",
++    "search": "",
++    "hash": "#hi"
++  },
++  {
++    "input": "non-special:opaque \t\t  \t#hi",
++    "base": null,
++    "href": "non-special:opaque  %20#hi",
++    "origin": "null",
++    "protocol": "non-special:",
++    "username": "",
++    "password": "",
++    "host": "",
++    "hostname": "",
++    "port": "",
++    "pathname": "opaque  %20",
++    "search": "",
++    "hash": "#hi"
++  },
++  {
++    "input": "non-special:opaque \t\t  #hi",
++    "base": null,
++    "href": "non-special:opaque  %20#hi",
++    "origin": "null",
++    "protocol": "non-special:",
++    "username": "",
++    "password": "",
++    "host": "",
++    "hostname": "",
++    "port": "",
++    "pathname": "opaque  %20",
++    "search": "",
++    "hash": "#hi"
++  },
++  {
++    "input": "non-special:opaque\t\t  \r #hi",
++    "base": null,
++    "href": "non-special:opaque  %20#hi",
++    "origin": "null",
++    "protocol": "non-special:",
++    "username": "",
++    "password": "",
++    "host": "",
++    "hostname": "",
++    "port": "",
++    "pathname": "opaque  %20",
++    "search": "",
++    "hash": "#hi"
++  },
+   "Ideographic full stop (full-width period for Chinese, etc.) should be treated as a dot. U+3002 is mapped to U+002E (dot)",
+   {
+     "input": "http://www.foo。bar.com",
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/url/url-constructor.any.worker_exclude=(file_javascript_mailto)-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/url/url-constructor.any.worker_exclude=(file_javascript_mailto)-expected.txt
+index 60d8db18dada0..aec7a94640090 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/url/url-constructor.any.worker_exclude=(file_javascript_mailto)-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/url/url-constructor.any.worker_exclude=(file_javascript_mailto)-expected.txt
+@@ -236,6 +236,14 @@ PASS Parsing: <http://[:]> against <http://other.com/>
+ PASS Parsing: <http://GOO 　goo.com> against <http://other.com/>
+ PASS Parsing: <http://GOO​⁠﻿goo.com> against <http://other.com/>
+ PASS Parsing: <\0 http://example.com/ \r > without base
++PASS Parsing: <non-special:opaque  > without base
++PASS Parsing: <non-special:opaque  ?hi> without base
++PASS Parsing: <non-special:opaque  #hi> without base
++PASS Parsing: <non-special:opaque  x?hi> without base
++PASS Parsing: <non-special:opaque  x#hi> without base
++PASS Parsing: <non-special:opaque 		  	#hi> without base
++PASS Parsing: <non-special:opaque 		  #hi> without base
++PASS Parsing: <non-special:opaque		  \r #hi> without base
+ PASS Parsing: <http://www.foo。bar.com> against <http://other.com/>
+ PASS Parsing: <http://﷐zyx.com> against <http://other.com/>
+ PASS Parsing: <http://%ef%b7%90zyx.com> against <http://other.com/>
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/url/url-constructor.any_exclude=(file_javascript_mailto)-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/url/url-constructor.any_exclude=(file_javascript_mailto)-expected.txt
+index 60d8db18dada0..aec7a94640090 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/url/url-constructor.any_exclude=(file_javascript_mailto)-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/url/url-constructor.any_exclude=(file_javascript_mailto)-expected.txt
+@@ -236,6 +236,14 @@ PASS Parsing: <http://[:]> against <http://other.com/>
+ PASS Parsing: <http://GOO 　goo.com> against <http://other.com/>
+ PASS Parsing: <http://GOO​⁠﻿goo.com> against <http://other.com/>
+ PASS Parsing: <\0 http://example.com/ \r > without base
++PASS Parsing: <non-special:opaque  > without base
++PASS Parsing: <non-special:opaque  ?hi> without base
++PASS Parsing: <non-special:opaque  #hi> without base
++PASS Parsing: <non-special:opaque  x?hi> without base
++PASS Parsing: <non-special:opaque  x#hi> without base
++PASS Parsing: <non-special:opaque 		  	#hi> without base
++PASS Parsing: <non-special:opaque 		  #hi> without base
++PASS Parsing: <non-special:opaque		  \r #hi> without base
+ PASS Parsing: <http://www.foo。bar.com> against <http://other.com/>
+ PASS Parsing: <http://﷐zyx.com> against <http://other.com/>
+ PASS Parsing: <http://%ef%b7%90zyx.com> against <http://other.com/>
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/url/url-origin.any-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/url/url-origin.any-expected.txt
+index 1ffda836168a7..cce0dd8298829 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/url/url-origin.any-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/url/url-origin.any-expected.txt
+@@ -212,6 +212,14 @@ PASS Origin parsing: <//www.example2.com> against <http://www.example.com/test>
+ PASS Origin parsing: <http://ExAmPlE.CoM> against <http://other.com/>
+ PASS Origin parsing: <http://GOO​⁠﻿goo.com> against <http://other.com/>
+ PASS Origin parsing: <\0 http://example.com/ \r > without base
++PASS Origin parsing: <non-special:opaque  > without base
++PASS Origin parsing: <non-special:opaque  ?hi> without base
++PASS Origin parsing: <non-special:opaque  #hi> without base
++PASS Origin parsing: <non-special:opaque  x?hi> without base
++PASS Origin parsing: <non-special:opaque  x#hi> without base
++PASS Origin parsing: <non-special:opaque 		  	#hi> without base
++PASS Origin parsing: <non-special:opaque 		  #hi> without base
++PASS Origin parsing: <non-special:opaque		  \r #hi> without base
+ PASS Origin parsing: <http://www.foo。bar.com> against <http://other.com/>
+ PASS Origin parsing: <https://x/�?�#�> without base
+ PASS Origin parsing: <http://Ｇｏ.com> against <http://other.com/>
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/url/url-origin.any.worker-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/url/url-origin.any.worker-expected.txt
+index 1ffda836168a7..cce0dd8298829 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/url/url-origin.any.worker-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/url/url-origin.any.worker-expected.txt
+@@ -212,6 +212,14 @@ PASS Origin parsing: <//www.example2.com> against <http://www.example.com/test>
+ PASS Origin parsing: <http://ExAmPlE.CoM> against <http://other.com/>
+ PASS Origin parsing: <http://GOO​⁠﻿goo.com> against <http://other.com/>
+ PASS Origin parsing: <\0 http://example.com/ \r > without base
++PASS Origin parsing: <non-special:opaque  > without base
++PASS Origin parsing: <non-special:opaque  ?hi> without base
++PASS Origin parsing: <non-special:opaque  #hi> without base
++PASS Origin parsing: <non-special:opaque  x?hi> without base
++PASS Origin parsing: <non-special:opaque  x#hi> without base
++PASS Origin parsing: <non-special:opaque 		  	#hi> without base
++PASS Origin parsing: <non-special:opaque 		  #hi> without base
++PASS Origin parsing: <non-special:opaque		  \r #hi> without base
+ PASS Origin parsing: <http://www.foo。bar.com> against <http://other.com/>
+ PASS Origin parsing: <https://x/�?�#�> without base
+ PASS Origin parsing: <http://Ｇｏ.com> against <http://other.com/>
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/url/url-setters-a-area.window-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/url/url-setters-a-area.window-expected.txt
+index 79d2b34e613c2..87e3ee1dd06e8 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/url/url-setters-a-area.window-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/url/url-setters-a-area.window-expected.txt
+@@ -492,12 +492,12 @@ PASS <area>: Setting <a:/>.search = '\0
+ \r !"#$%&'()*+,-./09:;<=>?@AZ[\]^_`az{|}~Éé' UTF-8 percent encoding with the query encode set. Tabs and newlines are removed.
+ PASS <a>: Setting <http://example.net>.search = '%c3%89té' Bytes already percent-encoded are left as-is
+ PASS <area>: Setting <http://example.net>.search = '%c3%89té' Bytes already percent-encoded are left as-is
+-PASS <a>: Setting <data:space ?query>.search = '' Drop trailing spaces from trailing opaque paths
+-PASS <area>: Setting <data:space ?query>.search = '' Drop trailing spaces from trailing opaque paths
++PASS <a>: Setting <data:space ?query>.search = '' Trailing spaces and opaque paths
++PASS <area>: Setting <data:space ?query>.search = '' Trailing spaces and opaque paths
+ PASS <a>: Setting <sc:space ?query>.search = ''
+ PASS <area>: Setting <sc:space ?query>.search = ''
+-PASS <a>: Setting <data:space  ?query#fragment>.search = '' Do not drop trailing spaces from non-trailing opaque paths
+-PASS <area>: Setting <data:space  ?query#fragment>.search = '' Do not drop trailing spaces from non-trailing opaque paths
++PASS <a>: Setting <data:space  ?query#fragment>.search = '' Trailing spaces and opaque paths
++PASS <area>: Setting <data:space  ?query#fragment>.search = '' Trailing spaces and opaque paths
+ PASS <a>: Setting <sc:space  ?query#fragment>.search = ''
+ PASS <area>: Setting <sc:space  ?query#fragment>.search = ''
+ PASS <a>: Setting <http://example.net>.search = ' ' Trailing space should be encoded
+@@ -538,12 +538,12 @@ PASS <a>: Setting <http://example.net>.hash = '%c3%89té' Bytes already percent-
+ PASS <area>: Setting <http://example.net>.hash = '%c3%89té' Bytes already percent-encoded are left as-is
+ PASS <a>: Setting <javascript:alert(1)>.hash = 'castle'
+ PASS <area>: Setting <javascript:alert(1)>.hash = 'castle'
+-PASS <a>: Setting <data:space                                                                                                                                  #fragment>.hash = '' Drop trailing spaces from trailing opaque paths
+-PASS <area>: Setting <data:space                                                                                                                                  #fragment>.hash = '' Drop trailing spaces from trailing opaque paths
++PASS <a>: Setting <data:space                                                                                                                                  #fragment>.hash = '' Trailing spaces and opaque paths
++PASS <area>: Setting <data:space                                                                                                                                  #fragment>.hash = '' Trailing spaces and opaque paths
+ PASS <a>: Setting <sc:space    #fragment>.hash = ''
+ PASS <area>: Setting <sc:space    #fragment>.hash = ''
+-PASS <a>: Setting <data:space  ?query#fragment>.hash = '' Do not drop trailing spaces from non-trailing opaque paths
+-PASS <area>: Setting <data:space  ?query#fragment>.hash = '' Do not drop trailing spaces from non-trailing opaque paths
++PASS <a>: Setting <data:space  ?query#fragment>.hash = '' Trailing spaces and opaque paths
++PASS <area>: Setting <data:space  ?query#fragment>.hash = '' Trailing spaces and opaque paths
+ PASS <a>: Setting <sc:space  ?query#fragment>.hash = ''
+ PASS <area>: Setting <sc:space  ?query#fragment>.hash = ''
+ PASS <a>: Setting <http://example.net>.hash = ' ' Trailing space should be encoded
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/url/url-setters.any.worker_exclude=(file_javascript_mailto)-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/url/url-setters.any.worker_exclude=(file_javascript_mailto)-expected.txt
+index ed9ccc6491dd6..addb31e9d700b 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/url/url-setters.any.worker_exclude=(file_javascript_mailto)-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/url/url-setters.any.worker_exclude=(file_javascript_mailto)-expected.txt
+@@ -215,9 +215,9 @@ PASS URL: Setting <https://example.net>.search = ''
+ PASS URL: Setting <a:/>.search = '\0	
+ \r !"#$%&'()*+,-./09:;<=>?@AZ[\]^_`az{|}~Éé' UTF-8 percent encoding with the query encode set. Tabs and newlines are removed.
+ PASS URL: Setting <http://example.net>.search = '%c3%89té' Bytes already percent-encoded are left as-is
+-PASS URL: Setting <data:space ?query>.search = '' Drop trailing spaces from trailing opaque paths
++PASS URL: Setting <data:space ?query>.search = '' Trailing spaces and opaque paths
+ PASS URL: Setting <sc:space ?query>.search = ''
+-PASS URL: Setting <data:space  ?query#fragment>.search = '' Do not drop trailing spaces from non-trailing opaque paths
++PASS URL: Setting <data:space  ?query#fragment>.search = '' Trailing spaces and opaque paths
+ PASS URL: Setting <sc:space  ?query#fragment>.search = ''
+ PASS URL: Setting <http://example.net>.search = ' ' Trailing space should be encoded
+ PASS URL: Setting <http://example.net>.search = '\0' Trailing C0 control should be encoded
+@@ -237,9 +237,9 @@ PASS URL: Setting <a:/>.hash = '\0
+ PASS URL: Setting <http://example.net>.hash = 'a\0b' Percent-encode NULLs in fragment
+ PASS URL: Setting <non-spec:/>.hash = 'a\0b' Percent-encode NULLs in fragment
+ PASS URL: Setting <http://example.net>.hash = '%c3%89té' Bytes already percent-encoded are left as-is
+-PASS URL: Setting <data:space                                                                                                                                  #fragment>.hash = '' Drop trailing spaces from trailing opaque paths
++PASS URL: Setting <data:space                                                                                                                                  #fragment>.hash = '' Trailing spaces and opaque paths
+ PASS URL: Setting <sc:space    #fragment>.hash = ''
+-PASS URL: Setting <data:space  ?query#fragment>.hash = '' Do not drop trailing spaces from non-trailing opaque paths
++PASS URL: Setting <data:space  ?query#fragment>.hash = '' Trailing spaces and opaque paths
+ PASS URL: Setting <sc:space  ?query#fragment>.hash = ''
+ PASS URL: Setting <http://example.net>.hash = ' ' Trailing space should be encoded
+ PASS URL: Setting <http://example.net>.hash = '\0' Trailing C0 control should be encoded
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/url/url-setters.any_exclude=(file_javascript_mailto)-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/url/url-setters.any_exclude=(file_javascript_mailto)-expected.txt
+index ed9ccc6491dd6..addb31e9d700b 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/url/url-setters.any_exclude=(file_javascript_mailto)-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/url/url-setters.any_exclude=(file_javascript_mailto)-expected.txt
+@@ -215,9 +215,9 @@ PASS URL: Setting <https://example.net>.search = ''
+ PASS URL: Setting <a:/>.search = '\0	
+ \r !"#$%&'()*+,-./09:;<=>?@AZ[\]^_`az{|}~Éé' UTF-8 percent encoding with the query encode set. Tabs and newlines are removed.
+ PASS URL: Setting <http://example.net>.search = '%c3%89té' Bytes already percent-encoded are left as-is
+-PASS URL: Setting <data:space ?query>.search = '' Drop trailing spaces from trailing opaque paths
++PASS URL: Setting <data:space ?query>.search = '' Trailing spaces and opaque paths
+ PASS URL: Setting <sc:space ?query>.search = ''
+-PASS URL: Setting <data:space  ?query#fragment>.search = '' Do not drop trailing spaces from non-trailing opaque paths
++PASS URL: Setting <data:space  ?query#fragment>.search = '' Trailing spaces and opaque paths
+ PASS URL: Setting <sc:space  ?query#fragment>.search = ''
+ PASS URL: Setting <http://example.net>.search = ' ' Trailing space should be encoded
+ PASS URL: Setting <http://example.net>.search = '\0' Trailing C0 control should be encoded
+@@ -237,9 +237,9 @@ PASS URL: Setting <a:/>.hash = '\0
+ PASS URL: Setting <http://example.net>.hash = 'a\0b' Percent-encode NULLs in fragment
+ PASS URL: Setting <non-spec:/>.hash = 'a\0b' Percent-encode NULLs in fragment
+ PASS URL: Setting <http://example.net>.hash = '%c3%89té' Bytes already percent-encoded are left as-is
+-PASS URL: Setting <data:space                                                                                                                                  #fragment>.hash = '' Drop trailing spaces from trailing opaque paths
++PASS URL: Setting <data:space                                                                                                                                  #fragment>.hash = '' Trailing spaces and opaque paths
+ PASS URL: Setting <sc:space    #fragment>.hash = ''
+-PASS URL: Setting <data:space  ?query#fragment>.hash = '' Do not drop trailing spaces from non-trailing opaque paths
++PASS URL: Setting <data:space  ?query#fragment>.hash = '' Trailing spaces and opaque paths
+ PASS URL: Setting <sc:space  ?query#fragment>.hash = ''
+ PASS URL: Setting <http://example.net>.hash = ' ' Trailing space should be encoded
+ PASS URL: Setting <http://example.net>.hash = '\0' Trailing C0 control should be encoded
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/url/urlsearchparams-delete.any-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/url/urlsearchparams-delete.any-expected.txt
+index ab6b53b2a3da8..326f9110413d3 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/url/urlsearchparams-delete.any-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/url/urlsearchparams-delete.any-expected.txt
+@@ -3,8 +3,8 @@ PASS Delete basics
+ PASS Deleting appended multiple
+ PASS Deleting all params removes ? from URL
+ PASS Removing non-existent param removes ? from URL
+-PASS Changing the query of a URL with an opaque path can impact the path
+-PASS Changing the query of a URL with an opaque path can impact the path if the URL has no fragment
++PASS Changing the query of a URL with an opaque path with trailing spaces
++PASS Changing the query of a URL with an opaque path with trailing spaces and a fragment
+ PASS Two-argument delete()
+ PASS Two-argument delete() respects undefined as second arg
+ 
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/url/urlsearchparams-delete.any.js b/LayoutTests/imported/w3c/web-platform-tests/url/urlsearchparams-delete.any.js
+index c597142c51d5b..09a5dccb64873 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/url/urlsearchparams-delete.any.js
++++ b/LayoutTests/imported/w3c/web-platform-tests/url/urlsearchparams-delete.any.js
+@@ -50,17 +50,17 @@ test(() => {
+   url.searchParams.delete('test');
+   assert_false(url.searchParams.has('test'));
+   assert_equals(url.search, '');
+-  assert_equals(url.pathname, 'space');
+-  assert_equals(url.href, 'data:space');
+-}, 'Changing the query of a URL with an opaque path can impact the path');
++  assert_equals(url.pathname, 'space   %20');
++  assert_equals(url.href, 'data:space   %20');
++}, 'Changing the query of a URL with an opaque path with trailing spaces');
+ 
+ test(() => {
+   const url = new URL('data:space    ?test#test');
+   url.searchParams.delete('test');
+   assert_equals(url.search, '');
+-  assert_equals(url.pathname, 'space    ');
+-  assert_equals(url.href, 'data:space    #test');
+-}, 'Changing the query of a URL with an opaque path can impact the path if the URL has no fragment');
++  assert_equals(url.pathname, 'space   %20');
++  assert_equals(url.href, 'data:space   %20#test');
++}, 'Changing the query of a URL with an opaque path with trailing spaces and a fragment');
+ 
+ test(() => {
+   const params = new URLSearchParams();
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/url/urlsearchparams-delete.any.worker-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/url/urlsearchparams-delete.any.worker-expected.txt
+index ab6b53b2a3da8..326f9110413d3 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/url/urlsearchparams-delete.any.worker-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/url/urlsearchparams-delete.any.worker-expected.txt
+@@ -3,8 +3,8 @@ PASS Delete basics
+ PASS Deleting appended multiple
+ PASS Deleting all params removes ? from URL
+ PASS Removing non-existent param removes ? from URL
+-PASS Changing the query of a URL with an opaque path can impact the path
+-PASS Changing the query of a URL with an opaque path can impact the path if the URL has no fragment
++PASS Changing the query of a URL with an opaque path with trailing spaces
++PASS Changing the query of a URL with an opaque path with trailing spaces and a fragment
+ PASS Two-argument delete()
+ PASS Two-argument delete() respects undefined as second arg
+ 
+diff --git a/Source/WTF/wtf/URL.cpp b/Source/WTF/wtf/URL.cpp
+index b3490e5899012..9cfe5e90be041 100644
+--- a/Source/WTF/wtf/URL.cpp
++++ b/Source/WTF/wtf/URL.cpp
+@@ -710,22 +710,12 @@ void URL::setFragmentIdentifier(StringView identifier)
+     parseAllowingC0AtEnd(makeString(StringView(m_string).left(m_queryEnd), '#', identifier));
+ }
+ 
+-void URL::maybeTrimTrailingSpacesFromOpaquePath()
+-{
+-    if (!m_isValid || !hasOpaquePath() || hasFragmentIdentifier() || hasQuery())
+-        return;
+-
+-    parse(makeString(StringView(m_string).left(m_pathEnd)));
+-}
+-
+ void URL::removeFragmentIdentifier()
+ {
+     if (!m_isValid)
+         return;
+ 
+     m_string = m_string.left(m_queryEnd);
+-
+-    maybeTrimTrailingSpacesFromOpaquePath();
+ }
+ 
+ void URL::removeQueryAndFragmentIdentifier()
+@@ -735,8 +725,6 @@ void URL::removeQueryAndFragmentIdentifier()
+ 
+     m_string = m_string.left(m_pathEnd);
+     m_queryEnd = m_pathEnd;
+-
+-    maybeTrimTrailingSpacesFromOpaquePath();
+ }
+ 
+ void URL::setQuery(StringView newQuery)
+@@ -753,9 +741,6 @@ void URL::setQuery(StringView newQuery)
+         newQuery,
+         StringView(m_string).substring(m_queryEnd)
+     ));
+-
+-    if (newQuery.isNull())
+-        maybeTrimTrailingSpacesFromOpaquePath();
+ }
+ 
+ static String escapePathWithoutCopying(StringView path)
+diff --git a/Source/WTF/wtf/URL.h b/Source/WTF/wtf/URL.h
+index 8a7864508a8eb..2bd0af4a45e4d 100644
+--- a/Source/WTF/wtf/URL.h
++++ b/Source/WTF/wtf/URL.h
+@@ -262,8 +262,6 @@ class URL {
+     void parse(String&&);
+     void parseAllowingC0AtEnd(String&&);
+ 
+-    void maybeTrimTrailingSpacesFromOpaquePath();
+-
+     friend WTF_EXPORT_PRIVATE bool protocolHostAndPortAreEqual(const URL&, const URL&);
+ 
+ #if USE(CF)
+diff --git a/Source/WTF/wtf/URLParser.cpp b/Source/WTF/wtf/URLParser.cpp
+index 86be54f64a7fb..38bde67044c82 100644
+--- a/Source/WTF/wtf/URLParser.cpp
++++ b/Source/WTF/wtf/URLParser.cpp
+@@ -1776,6 +1776,16 @@ void URLParser::parse(std::span<const CharacterType> input, const URL& base, con
+                 appendToASCIIBuffer('/');
+                 ++c;
+                 m_url.m_pathAfterLastSlash = currentPosition(c);
++            } else if (*c == ' ') {
++                auto nextC = c;
++                advance<CharacterType, ReportSyntaxViolation::No>(nextC);
++                ASSERT(!nextC.atEnd());
++                if (*nextC == '?' || *nextC == '#') {
++                    syntaxViolation(c);
++                    percentEncodeByte(' ');
++                } else
++                    appendToASCIIBuffer(' ');
++                ++c;
+             } else {
+                 utf8PercentEncode<isInC0ControlEncodeSet>(c);
+                 ++c;

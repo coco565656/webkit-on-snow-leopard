@@ -1,0 +1,221 @@
+From 636867a46205939da024b2bddfa99651ece5c1e0 Mon Sep 17 00:00:00 2001
+From: Rob Buis <rbuis@igalia.com>
+Date: Wed, 5 Aug 2020 08:22:02 +0000
+Subject: [PATCH] Allow multiple calls to PerformanceObserver.observe with
+ different types https://bugs.webkit.org/show_bug.cgi?id=214884
+
+Patch by Rob Buis <rbuis@igalia.com> on 2020-08-05
+Reviewed by Darin Adler.
+
+LayoutTests/imported/w3c:
+
+Update improved test expectations.
+
+* web-platform-tests/performance-timeline/po-observe-type.any-expected.txt:
+* web-platform-tests/performance-timeline/po-observe-type.any.worker-expected.txt:
+
+Source/WebCore:
+
+Allow multiple calls to PerformanceObserver.observe with different type, but
+throw an exception if the observer type is changed [1].
+
+Behavior matches Firefox and Chrome.
+
+Test: imported/web-platform-tests/performance-timeline/po-observe-type.any.html
+
+[1] https://w3c.github.io/performance-timeline/#observe-method
+
+* page/PerformanceObserver.cpp:
+(WebCore::PerformanceObserver::observe):
+* page/PerformanceObserver.h:
+
+LayoutTests:
+
+Unskip po-observe-type.any.html.
+
+* TestExpectations:
+
+Canonical link: https://commits.webkit.org/227962@main
+git-svn-id: https://svn.webkit.org/repository/webkit/trunk@265281 268f45cc-cd09-0410-ab3c-d52691b4dbfc
+---
+ LayoutTests/ChangeLog                         | 11 ++++++++++
+ LayoutTests/TestExpectations                  |  2 --
+ LayoutTests/imported/w3c/ChangeLog            | 12 +++++++++++
+ .../po-observe-type.any-expected.txt          | 12 +++--------
+ .../po-observe-type.any.worker-expected.txt   | 12 +++--------
+ Source/WebCore/ChangeLog                      | 20 +++++++++++++++++++
+ Source/WebCore/page/PerformanceObserver.cpp   |  9 +++++++--
+ Source/WebCore/page/PerformanceObserver.h     |  1 +
+ 8 files changed, 57 insertions(+), 22 deletions(-)
+
+diff --git a/LayoutTests/ChangeLog b/LayoutTests/ChangeLog
+index c76e424685cf8..5feb7f76975dc 100644
+--- a/LayoutTests/ChangeLog
++++ b/LayoutTests/ChangeLog
+@@ -1,3 +1,14 @@
++2020-08-05  Rob Buis  <rbuis@igalia.com>
++
++        Allow multiple calls to PerformanceObserver.observe with different types
++        https://bugs.webkit.org/show_bug.cgi?id=214884
++
++        Reviewed by Darin Adler.
++
++        Unskip po-observe-type.any.html.
++
++        * TestExpectations:
++
+ 2020-08-04  Andres Gonzalez  <andresg_22@apple.com>
+ 
+         Disable isolated-tree-mode-on-off.html because it is causing other test failures..
+diff --git a/LayoutTests/TestExpectations b/LayoutTests/TestExpectations
+index e910df5f5c562..f0efa7a9fe15d 100644
+--- a/LayoutTests/TestExpectations
++++ b/LayoutTests/TestExpectations
+@@ -4516,8 +4516,6 @@ webkit.org/b/214467 imported/w3c/web-platform-tests/html/canvas/element/drawing-
+ # WebKit2 only.
+ js/throw-large-string-oom.html [ Skip ]
+ 
+-webkit.org/b/214884 imported/w3c/web-platform-tests/performance-timeline/po-observe-type.any.html [ Skip ]
+-webkit.org/b/214884 imported/w3c/web-platform-tests/performance-timeline/po-observe-type.any.worker.html [ Skip ]
+ webkit.org/b/214883 imported/w3c/web-platform-tests/resource-timing/buffered-flag.any.html [ Skip ]
+ webkit.org/b/214883 imported/w3c/web-platform-tests/resource-timing/buffered-flag.any.worker.html [ Skip ]
+ webkit.org/b/214883 imported/w3c/web-platform-tests/user-timing/buffered-flag.any.html [ Skip ]
+diff --git a/LayoutTests/imported/w3c/ChangeLog b/LayoutTests/imported/w3c/ChangeLog
+index 5782698d42dc3..6990603b81285 100644
+--- a/LayoutTests/imported/w3c/ChangeLog
++++ b/LayoutTests/imported/w3c/ChangeLog
+@@ -1,3 +1,15 @@
++2020-08-05  Rob Buis  <rbuis@igalia.com>
++
++        Allow multiple calls to PerformanceObserver.observe with different types
++        https://bugs.webkit.org/show_bug.cgi?id=214884
++
++        Reviewed by Darin Adler.
++
++        Update improved test expectations.
++
++        * web-platform-tests/performance-timeline/po-observe-type.any-expected.txt:
++        * web-platform-tests/performance-timeline/po-observe-type.any.worker-expected.txt:
++
+ 2020-08-04  Chris Dumez  <cdumez@apple.com>
+ 
+         Align AudioListener with the W3C specification
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/performance-timeline/po-observe-type.any-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/performance-timeline/po-observe-type.any-expected.txt
+index 80f7734bd3258..210e1b7ba9ea5 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/performance-timeline/po-observe-type.any-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/performance-timeline/po-observe-type.any-expected.txt
+@@ -1,14 +1,8 @@
+ 
+-Harness Error (TIMEOUT), message = null
+-
+ PASS Calling observe() without 'type' or 'entryTypes' throws a TypeError 
+-FAIL Calling observe() with entryTypes and then type should throw an InvalidModificationError assert_throws_dom: function "function () {
+-    obs.observe({type: "measure"});
+-  }" did not throw
+-FAIL Calling observe() with type and then entryTypes should throw an InvalidModificationError assert_throws_dom: function "function () {
+-    obs.observe({entryTypes: ["measure"]});
+-  }" did not throw
++PASS Calling observe() with entryTypes and then type should throw an InvalidModificationError 
++PASS Calling observe() with type and then entryTypes should throw an InvalidModificationError 
+ PASS Calling observe() with type and entryTypes should throw a TypeError 
+ PASS Passing in unknown values to type does throw an exception. 
+-TIMEOUT observe() with different type values stacks. Test timed out
++PASS observe() with different type values stacks. 
+ 
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/performance-timeline/po-observe-type.any.worker-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/performance-timeline/po-observe-type.any.worker-expected.txt
+index 80f7734bd3258..210e1b7ba9ea5 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/performance-timeline/po-observe-type.any.worker-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/performance-timeline/po-observe-type.any.worker-expected.txt
+@@ -1,14 +1,8 @@
+ 
+-Harness Error (TIMEOUT), message = null
+-
+ PASS Calling observe() without 'type' or 'entryTypes' throws a TypeError 
+-FAIL Calling observe() with entryTypes and then type should throw an InvalidModificationError assert_throws_dom: function "function () {
+-    obs.observe({type: "measure"});
+-  }" did not throw
+-FAIL Calling observe() with type and then entryTypes should throw an InvalidModificationError assert_throws_dom: function "function () {
+-    obs.observe({entryTypes: ["measure"]});
+-  }" did not throw
++PASS Calling observe() with entryTypes and then type should throw an InvalidModificationError 
++PASS Calling observe() with type and then entryTypes should throw an InvalidModificationError 
+ PASS Calling observe() with type and entryTypes should throw a TypeError 
+ PASS Passing in unknown values to type does throw an exception. 
+-TIMEOUT observe() with different type values stacks. Test timed out
++PASS observe() with different type values stacks. 
+ 
+diff --git a/Source/WebCore/ChangeLog b/Source/WebCore/ChangeLog
+index a54daf25cc598..8a6e2bd078eb3 100644
+--- a/Source/WebCore/ChangeLog
++++ b/Source/WebCore/ChangeLog
+@@ -1,3 +1,23 @@
++2020-08-05  Rob Buis  <rbuis@igalia.com>
++
++        Allow multiple calls to PerformanceObserver.observe with different types
++        https://bugs.webkit.org/show_bug.cgi?id=214884
++
++        Reviewed by Darin Adler.
++
++        Allow multiple calls to PerformanceObserver.observe with different type, but
++        throw an exception if the observer type is changed [1].
++
++        Behavior matches Firefox and Chrome.
++
++        Test: imported/web-platform-tests/performance-timeline/po-observe-type.any.html
++
++        [1] https://w3c.github.io/performance-timeline/#observe-method
++
++        * page/PerformanceObserver.cpp:
++        (WebCore::PerformanceObserver::observe):
++        * page/PerformanceObserver.h:
++
+ 2020-08-05  Youenn Fablet  <youenn@apple.com>
+ 
+         Update AudioSampleDataSource offset computation
+diff --git a/Source/WebCore/page/PerformanceObserver.cpp b/Source/WebCore/page/PerformanceObserver.cpp
+index 7acc686b8788b..ea5cc7fc206e7 100644
+--- a/Source/WebCore/page/PerformanceObserver.cpp
++++ b/Source/WebCore/page/PerformanceObserver.cpp
+@@ -64,23 +64,28 @@ ExceptionOr<void> PerformanceObserver::observe(Init&& init)
+     if (init.entryTypes) {
+         if (init.type)
+             return Exception { TypeError, "either entryTypes or type must be provided"_s };
++        if (m_registered && m_isTypeObserver)
++            return Exception { InvalidModificationError, "observer type can't be changed once registered"_s };
+         for (auto& entryType : *init.entryTypes) {
+             if (auto type = PerformanceEntry::parseEntryTypeString(entryType))
+                 filter.add(*type);
+         }
+         if (filter.isEmpty())
+             return { };
++        m_typeFilter = filter;
+     } else {
+         if (!init.type)
+             return Exception { TypeError, "no type or entryTypes were provided"_s };
++        if (m_registered && !m_isTypeObserver)
++            return Exception { InvalidModificationError, "observer type can't be changed once registered"_s };
++        m_isTypeObserver = true;
+         if (auto type = PerformanceEntry::parseEntryTypeString(*init.type))
+             filter.add(*type);
+         else
+             return { };
++        m_typeFilter.add(filter);
+     }
+ 
+-    m_typeFilter = filter;
+-
+     if (!m_registered) {
+         m_performance->registerPerformanceObserver(*this);
+         m_registered = true;
+diff --git a/Source/WebCore/page/PerformanceObserver.h b/Source/WebCore/page/PerformanceObserver.h
+index 097e5c305c225..3fdd8982ee2b7 100644
+--- a/Source/WebCore/page/PerformanceObserver.h
++++ b/Source/WebCore/page/PerformanceObserver.h
+@@ -73,6 +73,7 @@ class PerformanceObserver : public RefCounted<PerformanceObserver> {
+     Ref<PerformanceObserverCallback> m_callback;
+     OptionSet<PerformanceEntry::Type> m_typeFilter;
+     bool m_registered { false };
++    bool m_isTypeObserver { false };
+ };
+ 
+ } // namespace WebCore

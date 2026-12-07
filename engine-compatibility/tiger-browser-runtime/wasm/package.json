@@ -1,0 +1,30 @@
+{
+  "name": "wasm",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "build": "node build.js ./platform.js TigerPlatform.js && node build.js ./index.js TigerWebAssembly.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@shaderfrog/glsl-parser": "7.0.1",
+    "buble": "0.20.0",
+    "core-js": "3.51.0",
+    "css-vars-ponyfill": "2.4.9",
+    "fast-text-encoding": "1.0.6",
+    "webassemblyjs": "1.14.1",
+    "whatwg-fetch": "3.6.20"
+  },
+  "devDependencies": {
+    "@babel/core": "7.29.17",
+    "@babel/plugin-transform-member-expression-literals": "7.29.17",
+    "@babel/plugin-transform-property-literals": "7.29.17",
+    "@babel/preset-env": "7.29.17",
+    "browserify": "17.0.1",
+    "rollup": "4.70.0"
+  }
+}

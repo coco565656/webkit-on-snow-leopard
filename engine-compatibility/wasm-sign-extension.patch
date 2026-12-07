@@ -1,0 +1,74 @@
+--- a/Source/JavaScriptCore/wasm/wasm.json
++++ b/Source/JavaScriptCore/wasm/wasm.json
+@@ -221,6 +221,11 @@
+         "f64.promote/f32":     { "category": "conversion", "value": 187, "return": ["f64"],      "parameter": ["f32"],                  "immediate": [], "b3op": "FloatToDouble"},
+         "f64.reinterpret/i64": { "category": "conversion", "value": 191, "return": ["f64"],      "parameter": ["i64"],                  "immediate": [], "b3op": "BitwiseCast"  },
+         "i32.reinterpret/f32": { "category": "conversion", "value": 188, "return": ["i32"],      "parameter": ["f32"],                  "immediate": [], "b3op": "BitwiseCast"  },
+-        "i64.reinterpret/f64": { "category": "conversion", "value": 189, "return": ["i64"],      "parameter": ["f64"],                  "immediate": [], "b3op": "BitwiseCast"  }
++        "i64.reinterpret/f64": { "category": "conversion", "value": 189, "return": ["i64"],      "parameter": ["f64"],                  "immediate": [], "b3op": "BitwiseCast"  },
++        "i32.extend8_s": { "category": "sign-extension", "value": 192, "return": ["i32"], "parameter": ["i32"], "immediate": [] },
++        "i32.extend16_s": { "category": "sign-extension", "value": 193, "return": ["i32"], "parameter": ["i32"], "immediate": [] },
++        "i64.extend8_s": { "category": "sign-extension", "value": 194, "return": ["i64"], "parameter": ["i64"], "immediate": [] },
++        "i64.extend16_s": { "category": "sign-extension", "value": 195, "return": ["i64"], "parameter": ["i64"], "immediate": [] },
++        "i64.extend32_s": { "category": "sign-extension", "value": 196, "return": ["i64"], "parameter": ["i64"], "immediate": [] }
+     }
+ }
+--- a/Source/JavaScriptCore/wasm/WasmFunctionParser.h
++++ b/Source/JavaScriptCore/wasm/WasmFunctionParser.h
+@@ -108,6 +108,9 @@
+     PartialResult WARN_UNUSED_RETURN parseBody();
+     PartialResult WARN_UNUSED_RETURN parseExpression();
+     PartialResult WARN_UNUSED_RETURN parseUnreachableExpression();
++
++    template<OpType leftShift, OpType rightShift>
++    PartialResult WARN_UNUSED_RETURN signExtend(Type, unsigned shift);
+     PartialResult WARN_UNUSED_RETURN unifyControl(Vector<ExpressionType>&, unsigned level);
+     PartialResult WARN_UNUSED_RETURN checkBranchTarget(const ControlType&);
+     PartialResult WARN_UNUSED_RETURN unify(const ControlType&);
+@@ -343,6 +346,16 @@
+ }
+ 
+ template<typename Context>
++template<OpType leftShift, OpType rightShift>
++auto FunctionParser<Context>::signExtend(Type type, unsigned shift) -> PartialResult
++{
++    m_expressionStack.constructAndAppend(type, m_context.addConstant(type, shift));
++    WASM_FAIL_IF_HELPER_FAILS(binaryCase<leftShift>(type, type, type));
++    m_expressionStack.constructAndAppend(type, m_context.addConstant(type, shift));
++    return binaryCase<rightShift>(type, type, type);
++}
++
++template<typename Context>
+ auto FunctionParser<Context>::parseExpression() -> PartialResult
+ {
+     switch (m_currentOpcode) {
+@@ -353,6 +366,17 @@
+ #define CREATE_CASE(name, id, b3op, inc, operandType, returnType) case OpType::name: return unaryCase<OpType::name>(returnType, operandType);
+     FOR_EACH_WASM_UNARY_OP(CREATE_CASE)
+ #undef CREATE_CASE
++
++    case I32Extend8S:
++        return signExtend<OpType::I32Shl, OpType::I32ShrS>(I32, 24);
++    case I32Extend16S:
++        return signExtend<OpType::I32Shl, OpType::I32ShrS>(I32, 16);
++    case I64Extend8S:
++        return signExtend<OpType::I64Shl, OpType::I64ShrS>(I64, 56);
++    case I64Extend16S:
++        return signExtend<OpType::I64Shl, OpType::I64ShrS>(I64, 48);
++    case I64Extend32S:
++        return signExtend<OpType::I64Shl, OpType::I64ShrS>(I64, 32);
+ 
+     case Select: {
+         TypedExpression condition;
+@@ -1012,6 +1036,11 @@
+     }
+ 
+     // no immediate cases
++    case I32Extend8S:
++    case I32Extend16S:
++    case I64Extend8S:
++    case I64Extend16S:
++    case I64Extend32S:
+     FOR_EACH_WASM_BINARY_OP(CREATE_CASE)
+     FOR_EACH_WASM_UNARY_OP(CREATE_CASE)
+     case Unreachable:

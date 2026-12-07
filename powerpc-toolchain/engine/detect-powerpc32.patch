@@ -1,0 +1,13 @@
+--- a/Source/WTF/wtf/PlatformCPU.h
++++ b/Source/WTF/wtf/PlatformCPU.h
+@@ -83,8 +83,8 @@
+     || defined(__POWERPC__)    \
+     || defined(_M_PPC)         \
+     || defined(__PPC))         \
+-    && !CPU(PPC64)             \
+-    && CPU(BIG_ENDIAN)
++    && !CPU(PPC64) && !CPU(PPC64LE) \
++    && (!defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
+ #define WTF_CPU_PPC 1
+ #define WTF_CPU_KNOWN 1
+ #endif

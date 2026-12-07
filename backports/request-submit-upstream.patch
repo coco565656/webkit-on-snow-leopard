@@ -1,0 +1,909 @@
+Subversion Revision: 277244
+diff --git a/Source/WTF/ChangeLog b/Source/WTF/ChangeLog
+index 316cbf06e0a68ffb79fc5cde80cd6b2c6f303462..2e85ce2acb6dd3f4fad42f77e07a4788ef8cd941 100644
+--- a/Source/WTF/ChangeLog
++++ b/Source/WTF/ChangeLog
+@@ -1,3 +1,14 @@
++2021-05-09  Rob Buis  <rbuis@igalia.com>
++
++        Implement <form>.requestSubmit()
++        https://bugs.webkit.org/show_bug.cgi?id=197958
++
++        Reviewed by Darin Adler.
++
++        Add requestSubmit as experimental feature, disabled by default.
++
++        * Scripts/Preferences/WebPreferencesExperimental.yaml:
++
+ 2021-05-08  Darin Adler  <darin@apple.com>
+ 
+         Rename toIntegralType to parseInteger and prepare to use it to replace all our integer-parsing functions
+diff --git a/Source/WebCore/ChangeLog b/Source/WebCore/ChangeLog
+index 5ff4bd0e11b286b5651ae1493e0e0cd0a55bffd3..e62e31501f4b3bee07af18178519ab2af9906ba7 100644
+--- a/Source/WebCore/ChangeLog
++++ b/Source/WebCore/ChangeLog
+@@ -1,3 +1,51 @@
++2021-05-09  Rob Buis  <rbuis@igalia.com>
++
++        Implement <form>.requestSubmit()
++        https://bugs.webkit.org/show_bug.cgi?id=197958
++
++        Reviewed by Darin Adler.
++
++        Implement the requestSubmit method as defined here [1].
++
++        Behavior matches Chrome and Firefox.
++
++        [1] https://html.spec.whatwg.org/multipage/forms.html#dom-form-requestsubmit
++
++        Tests: imported/w3c/web-platform-tests/html/semantics/forms/the-form-element/form-requestsubmit.html
++               imported/w3c/web-platform-tests/html/semantics/forms/form-submission-0/request-submit-activation.html
++               imported/w3c/web-platform-tests/html/semantics/forms/the-form-element/form-requestsubmit-autofocus.html
++
++        * html/HTMLButtonElement.cpp:
++        (WebCore::HTMLButtonElement::defaultEventHandler):
++        (WebCore::HTMLButtonElement::isSubmitButton const):
++        * html/HTMLButtonElement.h:
++        * html/HTMLFormControlElement.h:
++        (WebCore::HTMLFormControlElement::isSubmitButton const):
++        * html/HTMLFormElement.cpp:
++        (WebCore::HTMLFormElement::submitImplicitly):
++        (WebCore::HTMLFormElement::submitIfPossible):
++        (WebCore::HTMLFormElement::requestSubmit):
++        (WebCore::HTMLFormElement::findSubmitButton):
++        (WebCore::HTMLFormElement::submit):
++        (WebCore::HTMLFormElement::effectiveTarget const):
++        (WebCore::HTMLFormElement::findSubmitter const):
++        (WebCore::HTMLFormElement::reportValidity):
++        (WebCore::HTMLFormElement::prepareForSubmission): Deleted.
++        (WebCore::HTMLFormElement::findSubmitButton const): Deleted.
++        * html/HTMLFormElement.h:
++        * html/HTMLFormElement.idl:
++        * html/HTMLInputElement.h:
++        * html/ImageInputType.cpp:
++        (WebCore::ImageInputType::handleDOMActivateEvent):
++        * html/ImageInputType.h:
++        * html/InputType.h:
++        (WebCore::InputType::isSubmitButton const):
++        * html/SubmitInputType.cpp:
++        (WebCore::SubmitInputType::handleDOMActivateEvent):
++        * loader/FormSubmission.cpp:
++        (WebCore::FormSubmission::create):
++        * loader/FormSubmission.h:
++
+ 2021-05-09  Myles C. Maxfield  <mmaxfield@apple.com>
+ 
+         [GPU Process] Simplify DisplayList::Iterator part 6: Migrate ItemBufferWritingClient from ItemHandle to a const Variant&
+diff --git a/Source/WTF/Scripts/Preferences/WebPreferencesExperimental.yaml b/Source/WTF/Scripts/Preferences/WebPreferencesExperimental.yaml
+index 70c23a9e84a7563a5ce5494e320595b21009301c..5fb4472d6aaf3a66508a280265407a70b1159e03 100644
+--- a/Source/WTF/Scripts/Preferences/WebPreferencesExperimental.yaml
++++ b/Source/WTF/Scripts/Preferences/WebPreferencesExperimental.yaml
+@@ -864,6 +864,18 @@ RequestIdleCallbackEnabled:
+     WebCore:
+       default: false
+ 
++RequestSubmitEnabled:
++  type: bool
++  humanReadableName: "Form requestSubmit"
++  humanReadableDescription: "Form requestSubmit method"
++  defaultValue:
++    WebKitLegacy:
++      default: false
++    WebKit:
++      default: false
++    WebCore:
++      default: false
++
+ # FIXME: This is on by default in WebKit2. Perhaps we should consider turning it on for WebKitLegacy as well.
+ ResizeObserverEnabled:
+   type: bool
+diff --git a/Source/WebCore/html/HTMLButtonElement.cpp b/Source/WebCore/html/HTMLButtonElement.cpp
+index 7493849e790b76daa38a185c40b392e21e69e049..878ca0347c2a256edaa07ec5aa57df3f9664aaa1 100644
+--- a/Source/WebCore/html/HTMLButtonElement.cpp
++++ b/Source/WebCore/html/HTMLButtonElement.cpp
+@@ -138,7 +138,7 @@ void HTMLButtonElement::defaultEventHandler(Event& event)
+             if (auto currentForm = form()) {
+                 if (m_type == SUBMIT) {
+                     SetForScope<bool> activatedSubmitState(m_isActivatedSubmit, true);
+-                    currentForm->prepareForSubmission(event);
++                    currentForm->submitIfPossible(&event);
+                 }
+ 
+                 if (m_type == RESET)
+@@ -237,4 +237,9 @@ bool HTMLButtonElement::computeWillValidate() const
+     return m_type == SUBMIT && HTMLFormControlElement::computeWillValidate();
+ }
+ 
++bool HTMLButtonElement::isSubmitButton() const
++{
++    return m_type == SUBMIT;
++}
++
+ } // namespace
+diff --git a/Source/WebCore/html/HTMLButtonElement.h b/Source/WebCore/html/HTMLButtonElement.h
+index dfcd74330efb0e671c6f5f491a3541ec2794cae4..832abcebf58f69ba9a7504c7bccd03b6ee7c7cfe 100644
+--- a/Source/WebCore/html/HTMLButtonElement.h
++++ b/Source/WebCore/html/HTMLButtonElement.h
+@@ -76,6 +76,8 @@ private:
+     bool isOptionalFormControl() const final { return true; }
+     bool computeWillValidate() const final;
+ 
++    bool isSubmitButton() const final;
++
+     Type m_type;
+     bool m_isActivatedSubmit;
+ };
+diff --git a/Source/WebCore/html/HTMLFormControlElement.h b/Source/WebCore/html/HTMLFormControlElement.h
+index 4133047e4441c9d7bb7642b6916e9df34aa84542..525399e8836d3f92da637df9c01486dee8945a96 100644
+--- a/Source/WebCore/html/HTMLFormControlElement.h
++++ b/Source/WebCore/html/HTMLFormControlElement.h
+@@ -126,6 +126,8 @@ public:
+ 
+     WEBCORE_EXPORT AutofillData autofillData() const;
+ 
++    virtual bool isSubmitButton() const { return false; }
++
+     using Node::ref;
+     using Node::deref;
+ 
+diff --git a/Source/WebCore/html/HTMLFormElement.cpp b/Source/WebCore/html/HTMLFormElement.cpp
+index f59d94a9af76efc219aa36ee3af3378fe9dc49b4..b88d445c3e46fe50a9943e7b44b3363e7681bb29 100644
+--- a/Source/WebCore/html/HTMLFormElement.cpp
++++ b/Source/WebCore/html/HTMLFormElement.cpp
+@@ -45,6 +45,7 @@
+ #include "HTMLObjectElement.h"
+ #include "HTMLParserIdioms.h"
+ #include "HTMLTableElement.h"
++#include "InputTypeNames.h"
+ #include "MIMETypeRegistry.h"
+ #include "MixedContentChecker.h"
+ #include "NodeRareData.h"
+@@ -210,7 +211,7 @@ void HTMLFormElement::submitImplicitly(Event& event, bool fromImplicitSubmission
+ 
+     // Older iOS apps using WebViews expect the behavior of auto submitting multi-input forms.
+     if (fromImplicitSubmissionTrigger && (submissionTriggerCount == 1 || document().settings().allowMultiElementImplicitSubmission()))
+-        prepareForSubmission(event);
++        submitIfPossible(&event);
+ }
+ 
+ bool HTMLFormElement::validateInteractively()
+@@ -253,7 +254,7 @@ bool HTMLFormElement::validateInteractively()
+     return false;
+ }
+ 
+-void HTMLFormElement::prepareForSubmission(Event& event)
++void HTMLFormElement::submitIfPossible(Event* event, HTMLFormControlElement* submitter, FormSubmissionTrigger trigger)
+ {
+     if (!isConnected())
+         return;
+@@ -268,7 +269,7 @@ void HTMLFormElement::prepareForSubmission(Event& event)
+     bool shouldValidate = document().page() && document().page()->settings().interactiveFormValidationEnabled() && !noValidate();
+ 
+     if (shouldValidate) {
+-        auto submitElement = findSubmitButton(&event);
++        auto submitElement = makeRefPtr(submitter ? submitter : findSubmitter(event));
+         if (submitElement && submitElement->formNoValidate())
+             shouldValidate = false;
+     }
+@@ -279,7 +280,7 @@ void HTMLFormElement::prepareForSubmission(Event& event)
+         return;
+     }
+ 
+-    auto targetFrame = frame->loader().findFrameForNavigation(effectiveTarget(&event), &document());
++    auto targetFrame = frame->loader().findFrameForNavigation(effectiveTarget(event, submitter), &document());
+     if (!targetFrame)
+         targetFrame = frame.get();
+     auto formState = FormState::create(*this, textFieldValues(), document(), NotSubmittedByJavaScript);
+@@ -297,7 +298,7 @@ void HTMLFormElement::prepareForSubmission(Event& event)
+     m_isSubmittingOrPreparingForSubmission = false;
+ 
+     if (m_shouldSubmit)
+-        submit(&event, true, true, NotSubmittedByJavaScript);
++        submit(event, true, !submitter, trigger, submitter);
+ }
+ 
+ void HTMLFormElement::submit()
+@@ -310,6 +311,28 @@ void HTMLFormElement::submitFromJavaScript()
+     submit(nullptr, false, UserGestureIndicator::processingUserGesture(), SubmittedByJavaScript);
+ }
+ 
++ExceptionOr<void> HTMLFormElement::requestSubmit(HTMLElement* submitter)
++{
++    // Update layout before processing form actions in case the style changes
++    // the form or button relationships.
++    document().updateLayoutIgnorePendingStylesheets();
++
++    RefPtr<HTMLFormControlElement> control;
++    if (submitter) {
++        // https://html.spec.whatwg.org/multipage/forms.html#dom-form-requestsubmit
++        if (!is<HTMLFormControlElement>(submitter))
++            return Exception { TypeError };
++        control = downcast<HTMLFormControlElement>(submitter);
++        if (!control->isSubmitButton())
++            return Exception { TypeError };
++        if (control->form() != this)
++            return Exception { NotFoundError };
++    }
++
++    submitIfPossible(nullptr, control.get(), SubmittedByJavaScript);
++    return { };
++}
++
+ StringPairVector HTMLFormElement::textFieldValues() const
+ {
+     StringPairVector result;
+@@ -326,9 +349,28 @@ StringPairVector HTMLFormElement::textFieldValues() const
+     return result;
+ }
+ 
+-void HTMLFormElement::submit(Event* event, bool activateSubmitButton, bool processingUserGesture, FormSubmissionTrigger formSubmissionTrigger)
++RefPtr<HTMLFormControlElement> HTMLFormElement::findSubmitButton(HTMLFormControlElement* submitter, bool needButtonActivation)
++{
++    if (submitter)
++        return submitter;
++    if (!needButtonActivation)
++        return nullptr;
++    RefPtr<HTMLFormControlElement> firstSuccessfulSubmitButton;
++    for (auto& associatedElement : m_associatedElements) {
++        if (!is<HTMLFormControlElement>(*associatedElement))
++            continue;
++        auto& control = downcast<HTMLFormControlElement>(*associatedElement);
++        if (control.isActivatedSubmit())
++            return nullptr;
++        if (!firstSuccessfulSubmitButton && control.isSuccessfulSubmitButton())
++            firstSuccessfulSubmitButton = &control;
++    }
++    return firstSuccessfulSubmitButton;
++}
++
++void HTMLFormElement::submit(Event* event, bool activateSubmitButton, bool processingUserGesture, FormSubmissionTrigger trigger, HTMLFormControlElement* submitter)
+ {
+-    // The prepareForSubmission function also does this check, but we need to do it here
++    // The submitIfPossible function also does this check, but we need to do it here
+     // too, since there are some code paths that bypass that function.
+     if (!isConnected())
+         return;
+@@ -346,28 +388,14 @@ void HTMLFormElement::submit(Event* event, bool activateSubmitButton, bool proce
+     m_isSubmittingOrPreparingForSubmission = true;
+     m_wasUserSubmitted = processingUserGesture;
+ 
+-    RefPtr<HTMLFormControlElement> firstSuccessfulSubmitButton;
+-    bool needButtonActivation = activateSubmitButton; // do we need to activate a submit button?
+-
+-    for (auto& associatedElement : m_associatedElements) {
+-        if (!is<HTMLFormControlElement>(*associatedElement))
+-            continue;
+-        if (needButtonActivation) {
+-            HTMLFormControlElement& control = downcast<HTMLFormControlElement>(*associatedElement);
+-            if (control.isActivatedSubmit())
+-                needButtonActivation = false;
+-            else if (!firstSuccessfulSubmitButton && control.isSuccessfulSubmitButton())
+-                firstSuccessfulSubmitButton = &control;
+-        }
+-    }
+-
+-    if (needButtonActivation && firstSuccessfulSubmitButton)
++    auto firstSuccessfulSubmitButton = findSubmitButton(submitter, activateSubmitButton);
++    if (firstSuccessfulSubmitButton)
+         firstSuccessfulSubmitButton->setActivatedSubmit(true);
+ 
+     auto protectedThis = makeRef(*this); // Form submission can execute arbitary JavaScript.
+ 
+     auto shouldLockHistory = processingUserGesture ? LockHistory::No : LockHistory::Yes;
+-    auto formSubmission = FormSubmission::create(*this, m_attributes, event, shouldLockHistory, formSubmissionTrigger);
++    auto formSubmission = FormSubmission::create(*this, submitter, m_attributes, event, shouldLockHistory, trigger);
+     if (m_plannedFormSubmission)
+         m_plannedFormSubmission->cancel();
+ 
+@@ -385,7 +413,7 @@ void HTMLFormElement::submit(Event* event, bool activateSubmitButton, bool proce
+     m_plannedFormSubmission = makeWeakPtr(formSubmission.get());
+     frame->loader().submitForm(WTFMove(formSubmission));
+ 
+-    if (needButtonActivation && firstSuccessfulSubmitButton)
++    if (firstSuccessfulSubmitButton)
+         firstSuccessfulSubmitButton->setActivatedSubmit(false);
+ 
+     if (imageOrMediaFiles) {
+@@ -682,10 +710,10 @@ String HTMLFormElement::target() const
+     return attributeWithoutSynchronization(targetAttr);
+ }
+ 
+-String HTMLFormElement::effectiveTarget(const Event* event) const
++String HTMLFormElement::effectiveTarget(const Event* event, HTMLFormControlElement* overrideSubmitter) const
+ {
+-    if (auto* submitButton = findSubmitButton(event)) {
+-        auto targetValue = submitButton->attributeWithoutSynchronization(formtargetAttr);
++    if (auto submitter = makeRefPtr(overrideSubmitter ? overrideSubmitter : findSubmitter(event))) {
++        auto targetValue = submitter->attributeWithoutSynchronization(formtargetAttr);
+         if (!targetValue.isNull())
+             return targetValue;
+     }
+@@ -702,7 +730,7 @@ bool HTMLFormElement::wasUserSubmitted() const
+     return m_wasUserSubmitted;
+ }
+ 
+-HTMLFormControlElement* HTMLFormElement::findSubmitButton(const Event* event) const
++HTMLFormControlElement* HTMLFormElement::findSubmitter(const Event* event) const
+ {
+     if (!event || !is<Node>(event->target()))
+         return nullptr;
+@@ -776,7 +804,7 @@ bool HTMLFormElement::reportValidity()
+     Ref<HTMLFormElement> protectedThis(*this);
+ 
+     // Update layout before processing form actions in case the style changes
+-    // the Form or button relationships.
++    // the form or button relationships.
+     document().updateLayoutIgnorePendingStylesheets();
+ 
+     return validateInteractively();
+diff --git a/Source/WebCore/html/HTMLFormElement.h b/Source/WebCore/html/HTMLFormElement.h
+index 8936f782d1f7b6fe3ea0e751b3bac6939a14d722..5a61f52341c8edf16af4cace7be61181af23fa8a 100644
+--- a/Source/WebCore/html/HTMLFormElement.h
++++ b/Source/WebCore/html/HTMLFormElement.h
+@@ -77,9 +77,10 @@ public:
+     void registerImgElement(HTMLImageElement*);
+     void removeImgElement(HTMLImageElement*);
+ 
+-    void prepareForSubmission(Event&); // FIXME: This function doesn't only prepare, it sometimes calls submit() itself.
++    void submitIfPossible(Event*, HTMLFormControlElement* = nullptr, FormSubmissionTrigger = NotSubmittedByJavaScript);
+     WEBCORE_EXPORT void submit();
+     void submitFromJavaScript();
++    ExceptionOr<void> requestSubmit(HTMLElement* submitter);
+     WEBCORE_EXPORT void reset();
+ 
+     void setDemoted(bool demoted) { m_wasDemoted = demoted; }
+@@ -101,11 +102,11 @@ public:
+     WEBCORE_EXPORT void setMethod(const String&);
+ 
+     String target() const final;
+-    String effectiveTarget(const Event*) const;
++    String effectiveTarget(const Event*, HTMLFormControlElement* submitter) const;
+ 
+     bool wasUserSubmitted() const;
+ 
+-    HTMLFormControlElement* findSubmitButton(const Event*) const;
++    HTMLFormControlElement* findSubmitter(const Event*) const;
+ 
+     HTMLFormControlElement* defaultButton() const;
+     void resetDefaultButton();
+@@ -140,7 +141,7 @@ private:
+ 
+     void copyNonAttributePropertiesFromElement(const Element&) final;
+ 
+-    void submit(Event*, bool activateSubmitButton, bool processingUserGesture, FormSubmissionTrigger);
++    void submit(Event*, bool activateSubmitButton, bool processingUserGesture, FormSubmissionTrigger, HTMLFormControlElement* submitter = nullptr);
+ 
+     unsigned formElementIndexWithFormAttribute(Element*, unsigned rangeStart, unsigned rangeEnd);
+     unsigned formElementIndex(FormAssociatedElement*);
+@@ -164,6 +165,8 @@ private:
+ 
+     void resetAssociatedFormControlElements();
+ 
++    RefPtr<HTMLFormControlElement> findSubmitButton(HTMLFormControlElement* submitter, bool needButtonActivation);
++
+     FormSubmission::Attributes m_attributes;
+     HashMap<AtomString, WeakPtr<HTMLElement>> m_pastNamesMap;
+ 
+diff --git a/Source/WebCore/html/HTMLFormElement.idl b/Source/WebCore/html/HTMLFormElement.idl
+index 68a91899cdf8a473c345bd67e66326efe70e6260..02bea5ee2bb1c1f405d1e33933998fea459f764b 100644
+--- a/Source/WebCore/html/HTMLFormElement.idl
++++ b/Source/WebCore/html/HTMLFormElement.idl
+@@ -40,6 +40,7 @@
+     getter (RadioNodeList or Element)? (DOMString name);
+ 
+     [ImplementedAs=submitFromJavaScript] undefined submit();
++    [EnabledBySetting=RequestSubmit] undefined requestSubmit(optional HTMLElement? submitter);
+     [CEReactions=NotNeeded] undefined reset();
+     boolean checkValidity();
+     [EnabledBySetting=InteractiveFormValidation] boolean reportValidity();
+diff --git a/Source/WebCore/html/HTMLInputElement.h b/Source/WebCore/html/HTMLInputElement.h
+index f675fb762ee1103412d6cb54ad028474976447cd..52ab8317f0b9bbeac97318c172ce80a6864bfaee 100644
+--- a/Source/WebCore/html/HTMLInputElement.h
++++ b/Source/WebCore/html/HTMLInputElement.h
+@@ -122,7 +122,7 @@ public:
+     WEBCORE_EXPORT bool isFileUpload() const;
+     bool isImageButton() const;
+     WEBCORE_EXPORT bool isNumberField() const;
+-    bool isSubmitButton() const;
++    bool isSubmitButton() const final;
+     WEBCORE_EXPORT bool isTelephoneField() const;
+     WEBCORE_EXPORT bool isURLField() const;
+     WEBCORE_EXPORT bool isDateField() const;
+diff --git a/Source/WebCore/html/ImageInputType.cpp b/Source/WebCore/html/ImageInputType.cpp
+index 250fb247b20a65011190aabf4a347af5c43b5110..8ab9eec271cc77de7c7a5bcd8feca76ed5cef6aa 100644
+--- a/Source/WebCore/html/ImageInputType.cpp
++++ b/Source/WebCore/html/ImageInputType.cpp
+@@ -103,7 +103,7 @@ void ImageInputType::handleDOMActivateEvent(Event& event)
+     protectedElement->document().updateLayoutIgnorePendingStylesheets();
+ 
+     if (auto currentForm = protectedElement->form())
+-        currentForm->prepareForSubmission(event); // Event handlers can run.
++        currentForm->submitIfPossible(&event); // Event handlers can run.
+ 
+     protectedElement->setActivatedSubmit(false);
+     event.setDefaultHandled();
+diff --git a/Source/WebCore/html/ImageInputType.h b/Source/WebCore/html/ImageInputType.h
+index 78eefbec23aa7629f58a733be7404649877dd697..f1ee98d1769ee9dbcba7cf70b26e9eb3bf51f847 100644
+--- a/Source/WebCore/html/ImageInputType.h
++++ b/Source/WebCore/html/ImageInputType.h
+@@ -56,7 +56,7 @@ private:
+     unsigned height() const final;
+     unsigned width() const final;
+ 
+-    IntPoint m_clickLocation; // Valid only during HTMLFormElement::prepareForSubmission().
++    IntPoint m_clickLocation; // Valid only during HTMLFormElement::submitIfPossible().
+ };
+ 
+ } // namespace WebCore
+diff --git a/Source/WebCore/html/InputType.h b/Source/WebCore/html/InputType.h
+index c229d8902f34509c34fec00225b3bbc383af2e0a..07930cce73ed957fec066454b4f0a14abe68e77f 100644
+--- a/Source/WebCore/html/InputType.h
++++ b/Source/WebCore/html/InputType.h
+@@ -177,7 +177,7 @@ public:
+     bool isRadioButton() const { return m_type == Type::Radio; }
+     bool isRangeControl() const { return m_type == Type::Range; }
+     bool isSearchField() const { return m_type == Type::Search; }
+-    bool isSubmitButton() const { return m_type == Type::Submit; }
++    bool isSubmitButton() const { return m_type == Type::Submit || m_type == Type::Image; }
+     bool isTelephoneField() const { return m_type == Type::Telephone; }
+     bool isTimeField() const { return m_type == Type::Time; }
+     bool isURLField() const { return m_type == Type::URL; }
+diff --git a/Source/WebCore/html/SubmitInputType.cpp b/Source/WebCore/html/SubmitInputType.cpp
+index d851c85b63c4adda1123d9d93081be6a38490e5c..fad856498ea4594f42009de29bf95731b183a5cb 100644
+--- a/Source/WebCore/html/SubmitInputType.cpp
++++ b/Source/WebCore/html/SubmitInputType.cpp
+@@ -74,8 +74,8 @@ void SubmitInputType::handleDOMActivateEvent(Event& event)
+     protectedElement->document().updateLayoutIgnorePendingStylesheets();
+ 
+     protectedElement->setActivatedSubmit(true);
+-    if (auto currentForm = protectedElement->form())
+-        currentForm->prepareForSubmission(event); // Event handlers can run.
++    if (auto currentForm = makeRefPtr(protectedElement->form()))
++        currentForm->submitIfPossible(&event); // Event handlers can run.
+     protectedElement->setActivatedSubmit(false);
+     event.setDefaultHandled();
+ }
+diff --git a/Source/WebCore/loader/FormSubmission.cpp b/Source/WebCore/loader/FormSubmission.cpp
+index d8a5ea00e67c401e955ea3780fb4df588b2d9882..5f8abd6545ddda2286dc6f554b6cb3c891a477a7 100644
+--- a/Source/WebCore/loader/FormSubmission.cpp
++++ b/Source/WebCore/loader/FormSubmission.cpp
+@@ -142,19 +142,20 @@ static TextEncoding encodingFromAcceptCharset(const String& acceptCharset, Docum
+     return document.textEncoding();
+ }
+ 
+-Ref<FormSubmission> FormSubmission::create(HTMLFormElement& form, const Attributes& attributes, Event* event, LockHistory lockHistory, FormSubmissionTrigger trigger)
++Ref<FormSubmission> FormSubmission::create(HTMLFormElement& form, HTMLFormControlElement* overrideSubmitter, const Attributes& attributes, Event* event, LockHistory lockHistory, FormSubmissionTrigger trigger)
+ {
+     auto copiedAttributes = attributes;
+ 
+-    if (auto* submitButton = form.findSubmitButton(event)) {
++    auto submitter = makeRefPtr(overrideSubmitter ? overrideSubmitter : form.findSubmitter(event));
++    if (submitter) {
+         AtomString attributeValue;
+-        if (!(attributeValue = submitButton->attributeWithoutSynchronization(formactionAttr)).isNull())
++        if (!(attributeValue = submitter->attributeWithoutSynchronization(formactionAttr)).isNull())
+             copiedAttributes.parseAction(attributeValue);
+-        if (!(attributeValue = submitButton->attributeWithoutSynchronization(formenctypeAttr)).isNull())
++        if (!(attributeValue = submitter->attributeWithoutSynchronization(formenctypeAttr)).isNull())
+             copiedAttributes.updateEncodingType(attributeValue);
+-        if (!(attributeValue = submitButton->attributeWithoutSynchronization(formmethodAttr)).isNull())
++        if (!(attributeValue = submitter->attributeWithoutSynchronization(formmethodAttr)).isNull())
+             copiedAttributes.updateMethodType(attributeValue);
+-        if (!(attributeValue = submitButton->attributeWithoutSynchronization(formtargetAttr)).isNull())
++        if (!(attributeValue = submitter->attributeWithoutSynchronization(formtargetAttr)).isNull())
+             copiedAttributes.setTarget(attributeValue);
+     }
+     
+@@ -214,7 +215,7 @@ Ref<FormSubmission> FormSubmission::create(HTMLFormElement& form, const Attribut
+ 
+     auto formState = FormState::create(form, WTFMove(formValues), document, trigger);
+ 
+-    return adoptRef(*new FormSubmission(copiedAttributes.method(), actionURL, form.effectiveTarget(event), encodingType, WTFMove(formState), formData.releaseNonNull(), boundary, lockHistory, event));
++    return adoptRef(*new FormSubmission(copiedAttributes.method(), actionURL, form.effectiveTarget(event, submitter.get()), encodingType, WTFMove(formState), formData.releaseNonNull(), boundary, lockHistory, event));
+ }
+ 
+ URL FormSubmission::requestURL() const
+diff --git a/Source/WebCore/loader/FormSubmission.h b/Source/WebCore/loader/FormSubmission.h
+index 3c176628449a90adcfc184899606643a2a443d8b..93f227a66553475a3a73e8ab4e6a35e573ebbda5 100644
+--- a/Source/WebCore/loader/FormSubmission.h
++++ b/Source/WebCore/loader/FormSubmission.h
+@@ -40,6 +40,7 @@ namespace WebCore {
+ class Event;
+ class FormData;
+ class FrameLoadRequest;
++class HTMLFormControlElement;
+ 
+ class FormSubmission : public RefCounted<FormSubmission>, public CanMakeWeakPtr<FormSubmission> {
+ public:
+@@ -75,7 +76,7 @@ public:
+         String m_acceptCharset;
+     };
+ 
+-    static Ref<FormSubmission> create(HTMLFormElement&, const Attributes&, Event*, LockHistory, FormSubmissionTrigger);
++    static Ref<FormSubmission> create(HTMLFormElement&, HTMLFormControlElement* overrideSubmitter, const Attributes&, Event*, LockHistory, FormSubmissionTrigger);
+ 
+     void populateFrameLoadRequest(FrameLoadRequest&);
+     URL requestURL() const;
+diff --git a/LayoutTests/ChangeLog b/LayoutTests/ChangeLog
+index b7f9ae7697715eb5d95c88f9f156f7e2a01f7152..f44b0d7f3b9bb1d0550917fdef0ae5f59862f469 100644
+--- a/LayoutTests/ChangeLog
++++ b/LayoutTests/ChangeLog
+@@ -1,3 +1,18 @@
++2021-05-09  Rob Buis  <rbuis@igalia.com>
++
++        Implement <form>.requestSubmit()
++        https://bugs.webkit.org/show_bug.cgi?id=197958
++
++        Reviewed by Darin Adler.
++
++        Update improved test results.
++
++        * platform/gtk/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt:
++        * platform/ios-wk2/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt:
++        * platform/mac-wk1/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt:
++        * platform/mac-wk2/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt:
++        * platform/wpe/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt:
++
+ 2021-05-08  Ricky Mondello  <rmondello@apple.com>
+ 
+         Fix a typo
+diff --git a/LayoutTests/imported/w3c/ChangeLog b/LayoutTests/imported/w3c/ChangeLog
+index 29987269773c18a01843bf2f5301c532ae779cd1..1382cec2f67961831a23533c201bdd9d988e417a 100644
+--- a/LayoutTests/imported/w3c/ChangeLog
++++ b/LayoutTests/imported/w3c/ChangeLog
+@@ -1,3 +1,20 @@
++2021-05-09  Rob Buis  <rbuis@igalia.com>
++
++        Implement <form>.requestSubmit()
++        https://bugs.webkit.org/show_bug.cgi?id=197958
++
++        Reviewed by Darin Adler.
++
++        Update improved test results and import requestSubmit tests.
++
++        * web-platform-tests/html/dom/idlharness.https-expected.txt:
++        * web-platform-tests/html/semantics/forms/form-submission-0/request-submit-activation-expected.txt: Added.
++        * web-platform-tests/html/semantics/forms/form-submission-0/request-submit-activation.html: Added.
++        * web-platform-tests/html/semantics/forms/the-form-element/form-requestsubmit-autofocus-expected.txt: Added.
++        * web-platform-tests/html/semantics/forms/the-form-element/form-requestsubmit-autofocus.html: Added.
++        * web-platform-tests/html/semantics/forms/the-form-element/form-requestsubmit-expected.txt:
++        * web-platform-tests/html/semantics/forms/the-form-element/form-requestsubmit.html:
++
+ 2021-05-06  Tim Nguyen  <ntim@apple.com>
+ 
+         Re-import css/mediaqueries/test_media_queries.html WPT
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt
+index d5482dabb8caec6303e6e315a24359ae39f72847..44cd4d226604d301738462999024116ba7c9782f 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt
+@@ -1698,7 +1698,7 @@ FAIL HTMLFormElement interface: attribute relList assert_true: The prototype obj
+ PASS HTMLFormElement interface: attribute elements
+ PASS HTMLFormElement interface: attribute length
+ PASS HTMLFormElement interface: operation submit()
+-FAIL HTMLFormElement interface: operation requestSubmit(HTMLElement) assert_own_property: interface prototype object missing non-static operation expected property "requestSubmit" missing
++PASS HTMLFormElement interface: operation requestSubmit(HTMLElement)
+ PASS HTMLFormElement interface: operation reset()
+ PASS HTMLFormElement interface: operation checkValidity()
+ PASS HTMLFormElement interface: operation reportValidity()
+@@ -1718,8 +1718,8 @@ FAIL HTMLFormElement interface: document.createElement("form") must inherit prop
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "elements" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "length" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "submit()" with the proper type
+-FAIL HTMLFormElement interface: document.createElement("form") must inherit property "requestSubmit(HTMLElement)" with the proper type assert_inherits: property "requestSubmit" not found in prototype chain
+-FAIL HTMLFormElement interface: calling requestSubmit(HTMLElement) on document.createElement("form") with too few arguments must throw TypeError assert_inherits: property "requestSubmit" not found in prototype chain
++PASS HTMLFormElement interface: document.createElement("form") must inherit property "requestSubmit(HTMLElement)" with the proper type
++PASS HTMLFormElement interface: calling requestSubmit(HTMLElement) on document.createElement("form") with too few arguments must throw TypeError
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "reset()" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "checkValidity()" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "reportValidity()" with the proper type
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/html/semantics/forms/form-submission-0/request-submit-activation-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/html/semantics/forms/form-submission-0/request-submit-activation-expected.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..a889e4e7381e2e79b3e45ebb40591207eb304806
+--- /dev/null
++++ b/LayoutTests/imported/w3c/web-platform-tests/html/semantics/forms/form-submission-0/request-submit-activation-expected.txt
+@@ -0,0 +1,7 @@
++
++
++
++
++PASS Test activation of submitter for requestSubmit
++PASS Test activation of submitter for requestSubmit 2
++
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/html/semantics/forms/form-submission-0/request-submit-activation.html b/LayoutTests/imported/w3c/web-platform-tests/html/semantics/forms/form-submission-0/request-submit-activation.html
+new file mode 100644
+index 0000000000000000000000000000000000000000..0d1e54daf363296a8555d6079eb1959edeb472d9
+--- /dev/null
++++ b/LayoutTests/imported/w3c/web-platform-tests/html/semantics/forms/form-submission-0/request-submit-activation.html
+@@ -0,0 +1,30 @@
++<!DOCTYPE html>
++<link rel="help" href="https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm">
++<script src="/resources/testharness.js"></script>
++<script src="/resources/testharnessreport.js"></script>
++<script src="./resources/targetted-form.js"></script>
++<body>
++<script>
++promise_test(async () => {
++  let form = populateForm('<input type=submit name=n1 value=v1><button type=submit name=n2 value=v2></button>');
++  let submitter = form.querySelector('button');
++  let iframe = form.previousSibling;
++  let event;
++  form.requestSubmit(submitter);
++  await loadPromise(iframe);
++  assert_true(iframe.contentWindow.location.search.indexOf('n1=v1') == -1, "n1=v1");
++  assert_true(iframe.contentWindow.location.search.indexOf('n2=v2') > 0), "n2=v2";
++}, 'Test activation of submitter for requestSubmit');
++
++promise_test(async () => {
++  let form = populateForm('<input type=submit name=n1 value=v1><button type=submit name=n2 value=v2></button>');
++  let submitter = form.querySelector('input');
++  let iframe = form.previousSibling;
++  let event;
++  form.requestSubmit(submitter);
++  await loadPromise(iframe);
++  assert_true(iframe.contentWindow.location.search.indexOf('n1=v1') > 0, "n1=v1");
++  assert_true(iframe.contentWindow.location.search.indexOf('n2=v2') == -1), "n2=v2";
++}, 'Test activation of submitter for requestSubmit 2');
++</script>
++</body>
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/html/semantics/forms/the-form-element/form-requestsubmit-autofocus-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/html/semantics/forms/the-form-element/form-requestsubmit-autofocus-expected.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..b313e4e04bfc71f38e19c3016254ead1fb6cc2d4
+--- /dev/null
++++ b/LayoutTests/imported/w3c/web-platform-tests/html/semantics/forms/the-form-element/form-requestsubmit-autofocus-expected.txt
+@@ -0,0 +1,5 @@
++
++
++PASS Due to autofocus an event handler can run that changes submitter type, so verify that it is processed before the requestSubmit checks.
++PASS Due to autofocus an event handler can run that removes the submitter, so verify that it is processed before the requestSubmit checks.
++
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/html/semantics/forms/the-form-element/form-requestsubmit-autofocus.html b/LayoutTests/imported/w3c/web-platform-tests/html/semantics/forms/the-form-element/form-requestsubmit-autofocus.html
+new file mode 100644
+index 0000000000000000000000000000000000000000..8a146e0ce5ee24d797b96ad55b2c686ef853b5a3
+--- /dev/null
++++ b/LayoutTests/imported/w3c/web-platform-tests/html/semantics/forms/the-form-element/form-requestsubmit-autofocus.html
+@@ -0,0 +1,47 @@
++<!DOCTYPE html>
++<script src="/resources/testharness.js"></script>
++<script src="/resources/testharnessreport.js"></script>
++
++<body>
++<div id="target"></div>
++<script>
++
++async_test(t => {
++  target.innerHTML = '<form><input id="submitter" type="submit"></input></form>';
++  let form = document.querySelector('form');
++  let submitter = document.querySelector('input');
++  let iframe = document.createElement('iframe');
++  iframe.onload = t.step_func_done(() => {
++    assert_throws_js(TypeError, () => {
++      form.requestSubmit(submitter);
++    });
++  });
++
++  submitter.autofocus = true;
++  submitter.onfocus = t.step_func(() => {
++    submitter.type = 'button';
++  });
++  target.appendChild(iframe);
++}, 'Due to autofocus an event handler can run that changes submitter type, so ' +
++   'verify that it is processed before the requestSubmit checks.');
++
++async_test(t => {
++  target.innerHTML = '<form><input id="submitter" type="submit"></input></form>';
++  let form = document.querySelector('form');
++  let submitter = document.querySelector('input');
++  let iframe = document.createElement('iframe');
++  iframe.onload = t.step_func_done(() => {
++    assert_throws_dom("NotFoundError", () => {
++      form.requestSubmit(submitter);
++    });
++  });
++
++  submitter.autofocus = true;
++  submitter.onfocus = t.step_func(() => {
++    form.removeChild(submitter);
++  });
++  target.appendChild(iframe);
++}, 'Due to autofocus an event handler can run that removes the submitter, so ' +
++   'verify that it is processed before the requestSubmit checks.');
++</script>
++</body>
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/html/semantics/forms/the-form-element/form-requestsubmit-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/html/semantics/forms/the-form-element/form-requestsubmit-expected.txt
+index 8d2ea5850e076566428f820e9e61b5d2ee794250..6246187ae87b4192c244ec9b4ccda6a1c0b6e837 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/html/semantics/forms/the-form-element/form-requestsubmit-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/html/semantics/forms/the-form-element/form-requestsubmit-expected.txt
+@@ -8,14 +8,16 @@
+ 
+ 
+ 
++
++
+ PASS Passing an element which is not a submit button should throw
+-FAIL Passing a submit button not owned by the context object should throw assert_throws_dom: function "() => {
+-    form.requestSubmit(submitButton);
+-  }" threw object "TypeError: form.requestSubmit is not a function. (In 'form.requestSubmit(submitButton)', 'form.requestSubmit' is undefined)" that is not a DOMException NotFoundError: property "code" is equal to undefined, expected 8
+-FAIL requestSubmit() should accept button[type=submit], input[type=submit], and input[type=image] form.requestSubmit is not a function. (In 'form.requestSubmit(control)', 'form.requestSubmit' is undefined)
+-FAIL requestSubmit() should trigger interactive form validation form.requestSubmit is not a function. (In 'form.requestSubmit()', 'form.requestSubmit' is undefined)
+-FAIL requestSubmit() doesn't run form submission reentrantly form.requestSubmit is not a function. (In 'form.requestSubmit()', 'form.requestSubmit' is undefined)
+-FAIL requestSubmit() doesn't run interactive validation reentrantly form.requestSubmit is not a function. (In 'form.requestSubmit()', 'form.requestSubmit' is undefined)
+-FAIL requestSubmit() for a disconnected form should not submit the form form.requestSubmit is not a function. (In 'form.requestSubmit()', 'form.requestSubmit' is undefined)
+-FAIL The value of the submitter should be appended, and form* attributes of the submitter should be handled. form.requestSubmit is not a function. (In 'form.requestSubmit(form.querySelector('[type=submit]'))', 'form.requestSubmit' is undefined)
++PASS Passing a submit button not owned by the context object should throw
++PASS requestSubmit() should accept button[type=submit], input[type=submit], and input[type=image]
++PASS requestSubmit() should trigger interactive form validation
++PASS requestSubmit() doesn't run form submission reentrantly
++PASS requestSubmit() doesn't run interactive validation reentrantly
++PASS requestSubmit() for a disconnected form should not submit the form
++PASS The value of the submitter should be appended, and form* attributes of the submitter should be handled.
++PASS The constructed FormData object should not contain an entry for the submit button that was used to submit the form.
++PASS Using requestSubmit on a disabled button (via disabled attribute) should trigger submit but not be visible in FormData
+ 
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/html/semantics/forms/the-form-element/form-requestsubmit.html b/LayoutTests/imported/w3c/web-platform-tests/html/semantics/forms/the-form-element/form-requestsubmit.html
+index 62ab12c8dfdd9bbd91df15f76cbdc2a5c8832198..cbc46cc7d3829822dbc7df6fc0c0fa758062c38a 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/html/semantics/forms/the-form-element/form-requestsubmit.html
++++ b/LayoutTests/imported/w3c/web-platform-tests/html/semantics/forms/the-form-element/form-requestsubmit.html
+@@ -173,4 +173,43 @@ async_test(t => {
+   }));
+ }, 'The value of the submitter should be appended, and form* ' +
+     'attributes of the submitter should be handled.');
++
++test(() => {
++  document.body.insertAdjacentHTML('afterbegin', `<form>
++      <input name="n1" value="v1">
++      <button type="submit" name="n2" value="v2"></button>
++      </form>
++      <form id="form2"></form>`);
++  let form = document.querySelector('form');
++  let formDataInEvent = null;
++  let submitter = form.querySelector('button[type=submit]');
++  form.addEventListener('submit', e => {
++    e.preventDefault();
++    formDataInEvent = new FormData(e.target);
++  });
++
++  form.requestSubmit(submitter);
++  assert_equals(formDataInEvent.get('n1'), 'v1');
++  assert_false(formDataInEvent.has('n2'));
++}, 'The constructed FormData object should not contain an entry for the submit button that was used to submit the form.');
++
++async_test(t => {
++  document.body.insertAdjacentHTML('afterbegin', `<form>
++      <button type="submit" name="n1" value="v1" disabled=""></button>
++      </form>`);
++  let form = document.querySelector('form');
++  let formDataInEvent = null;
++  let submitter = form.querySelector('button[type=submit]');
++
++  form.addEventListener("submit", t.step_func_done(ev => {
++    ev.preventDefault();
++    formDataInEvent = new FormData(ev.target);
++    assert_false(formDataInEvent.has('n1'));
++    assert_equals(ev.target, form);
++  }));
++
++  form.requestSubmit(submitter);
++
++}, "Using requestSubmit on a disabled button (via disabled attribute) should trigger submit but not be visible in FormData");
++
+ </script>
+diff --git a/LayoutTests/platform/gtk/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt b/LayoutTests/platform/gtk/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt
+index 072bb81cdd8c36573c9bc9784b2e0a17fd2f7aa4..ecaf5676d0fe292cec6313af06073ee4effe3c23 100644
+--- a/LayoutTests/platform/gtk/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt
++++ b/LayoutTests/platform/gtk/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt
+@@ -1847,7 +1847,7 @@ FAIL HTMLFormElement interface: attribute relList assert_true: The prototype obj
+ PASS HTMLFormElement interface: attribute elements
+ PASS HTMLFormElement interface: attribute length
+ PASS HTMLFormElement interface: operation submit()
+-FAIL HTMLFormElement interface: operation requestSubmit(optional HTMLElement?) assert_own_property: interface prototype object missing non-static operation expected property "requestSubmit" missing
++PASS HTMLFormElement interface: operation requestSubmit(optional HTMLElement?)
+ PASS HTMLFormElement interface: operation reset()
+ PASS HTMLFormElement interface: operation checkValidity()
+ PASS HTMLFormElement interface: operation reportValidity()
+@@ -1867,8 +1867,8 @@ FAIL HTMLFormElement interface: document.createElement("form") must inherit prop
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "elements" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "length" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "submit()" with the proper type
+-FAIL HTMLFormElement interface: document.createElement("form") must inherit property "requestSubmit(optional HTMLElement?)" with the proper type assert_inherits: property "requestSubmit" not found in prototype chain
+-FAIL HTMLFormElement interface: calling requestSubmit(optional HTMLElement?) on document.createElement("form") with too few arguments must throw TypeError assert_inherits: property "requestSubmit" not found in prototype chain
++PASS HTMLFormElement interface: document.createElement("form") must inherit property "requestSubmit(optional HTMLElement?)" with the proper type
++PASS HTMLFormElement interface: calling requestSubmit(optional HTMLElement?) on document.createElement("form") with too few arguments must throw TypeError
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "reset()" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "checkValidity()" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "reportValidity()" with the proper type
+diff --git a/LayoutTests/platform/ios-wk2/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt b/LayoutTests/platform/ios-wk2/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt
+index 738d6b7de8c632c83df31d71e7e8f4ba06444515..49a10e3ee93d0341e21c130823fc23c9fa5a0dbd 100644
+--- a/LayoutTests/platform/ios-wk2/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt
++++ b/LayoutTests/platform/ios-wk2/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt
+@@ -1837,7 +1837,7 @@ FAIL HTMLFormElement interface: attribute relList assert_true: The prototype obj
+ PASS HTMLFormElement interface: attribute elements
+ PASS HTMLFormElement interface: attribute length
+ PASS HTMLFormElement interface: operation submit()
+-FAIL HTMLFormElement interface: operation requestSubmit(optional HTMLElement?) assert_own_property: interface prototype object missing non-static operation expected property "requestSubmit" missing
++PASS HTMLFormElement interface: operation requestSubmit(optional HTMLElement?)
+ PASS HTMLFormElement interface: operation reset()
+ PASS HTMLFormElement interface: operation checkValidity()
+ PASS HTMLFormElement interface: operation reportValidity()
+@@ -1857,8 +1857,8 @@ FAIL HTMLFormElement interface: document.createElement("form") must inherit prop
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "elements" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "length" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "submit()" with the proper type
+-FAIL HTMLFormElement interface: document.createElement("form") must inherit property "requestSubmit(optional HTMLElement?)" with the proper type assert_inherits: property "requestSubmit" not found in prototype chain
+-FAIL HTMLFormElement interface: calling requestSubmit(optional HTMLElement?) on document.createElement("form") with too few arguments must throw TypeError assert_inherits: property "requestSubmit" not found in prototype chain
++PASS HTMLFormElement interface: document.createElement("form") must inherit property "requestSubmit(optional HTMLElement?)" with the proper type
++PASS HTMLFormElement interface: calling requestSubmit(optional HTMLElement?) on document.createElement("form") with too few arguments must throw TypeError
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "reset()" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "checkValidity()" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "reportValidity()" with the proper type
+diff --git a/LayoutTests/platform/mac-wk1/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt b/LayoutTests/platform/mac-wk1/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt
+index 3c581e3445257aa3ac94de22dc09f4fe0fed60a3..3d7c803ccc368b23f3b10d365bed8e9204a76684 100644
+--- a/LayoutTests/platform/mac-wk1/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt
++++ b/LayoutTests/platform/mac-wk1/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt
+@@ -1847,7 +1847,7 @@ FAIL HTMLFormElement interface: attribute relList assert_true: The prototype obj
+ PASS HTMLFormElement interface: attribute elements
+ PASS HTMLFormElement interface: attribute length
+ PASS HTMLFormElement interface: operation submit()
+-FAIL HTMLFormElement interface: operation requestSubmit(optional HTMLElement?) assert_own_property: interface prototype object missing non-static operation expected property "requestSubmit" missing
++PASS HTMLFormElement interface: operation requestSubmit(optional HTMLElement?)
+ PASS HTMLFormElement interface: operation reset()
+ PASS HTMLFormElement interface: operation checkValidity()
+ PASS HTMLFormElement interface: operation reportValidity()
+@@ -1867,8 +1867,8 @@ FAIL HTMLFormElement interface: document.createElement("form") must inherit prop
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "elements" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "length" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "submit()" with the proper type
+-FAIL HTMLFormElement interface: document.createElement("form") must inherit property "requestSubmit(optional HTMLElement?)" with the proper type assert_inherits: property "requestSubmit" not found in prototype chain
+-FAIL HTMLFormElement interface: calling requestSubmit(optional HTMLElement?) on document.createElement("form") with too few arguments must throw TypeError assert_inherits: property "requestSubmit" not found in prototype chain
++PASS HTMLFormElement interface: document.createElement("form") must inherit property "requestSubmit(optional HTMLElement?)" with the proper type
++PASS HTMLFormElement interface: calling requestSubmit(optional HTMLElement?) on document.createElement("form") with too few arguments must throw TypeError
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "reset()" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "checkValidity()" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "reportValidity()" with the proper type
+diff --git a/LayoutTests/platform/mac-wk2/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt b/LayoutTests/platform/mac-wk2/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt
+index 6e8d4c02c40a92be981e94ca7cd467aa0a15ae23..92f4d84909460499518df3c1bde98a06ac9fef67 100644
+--- a/LayoutTests/platform/mac-wk2/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt
++++ b/LayoutTests/platform/mac-wk2/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt
+@@ -1847,7 +1847,7 @@ FAIL HTMLFormElement interface: attribute relList assert_true: The prototype obj
+ PASS HTMLFormElement interface: attribute elements
+ PASS HTMLFormElement interface: attribute length
+ PASS HTMLFormElement interface: operation submit()
+-FAIL HTMLFormElement interface: operation requestSubmit(optional HTMLElement?) assert_own_property: interface prototype object missing non-static operation expected property "requestSubmit" missing
++PASS HTMLFormElement interface: operation requestSubmit(optional HTMLElement?)
+ PASS HTMLFormElement interface: operation reset()
+ PASS HTMLFormElement interface: operation checkValidity()
+ PASS HTMLFormElement interface: operation reportValidity()
+@@ -1867,8 +1867,8 @@ FAIL HTMLFormElement interface: document.createElement("form") must inherit prop
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "elements" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "length" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "submit()" with the proper type
+-FAIL HTMLFormElement interface: document.createElement("form") must inherit property "requestSubmit(optional HTMLElement?)" with the proper type assert_inherits: property "requestSubmit" not found in prototype chain
+-FAIL HTMLFormElement interface: calling requestSubmit(optional HTMLElement?) on document.createElement("form") with too few arguments must throw TypeError assert_inherits: property "requestSubmit" not found in prototype chain
++PASS HTMLFormElement interface: document.createElement("form") must inherit property "requestSubmit(optional HTMLElement?)" with the proper type
++PASS HTMLFormElement interface: calling requestSubmit(optional HTMLElement?) on document.createElement("form") with too few arguments must throw TypeError
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "reset()" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "checkValidity()" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "reportValidity()" with the proper type
+diff --git a/LayoutTests/platform/wpe/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt b/LayoutTests/platform/wpe/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt
+index c0574d20105f8b4542a2fc3e9f47c07fc385aa3f..dcd72f7faa81612c0c5b94ffc31704127effc526 100644
+--- a/LayoutTests/platform/wpe/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt
++++ b/LayoutTests/platform/wpe/imported/w3c/web-platform-tests/html/dom/idlharness.https-expected.txt
+@@ -1847,7 +1847,7 @@ FAIL HTMLFormElement interface: attribute relList assert_true: The prototype obj
+ PASS HTMLFormElement interface: attribute elements
+ PASS HTMLFormElement interface: attribute length
+ PASS HTMLFormElement interface: operation submit()
+-FAIL HTMLFormElement interface: operation requestSubmit(optional HTMLElement?) assert_own_property: interface prototype object missing non-static operation expected property "requestSubmit" missing
++PASS HTMLFormElement interface: operation requestSubmit(optional HTMLElement?)
+ PASS HTMLFormElement interface: operation reset()
+ PASS HTMLFormElement interface: operation checkValidity()
+ PASS HTMLFormElement interface: operation reportValidity()
+@@ -1867,8 +1867,8 @@ FAIL HTMLFormElement interface: document.createElement("form") must inherit prop
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "elements" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "length" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "submit()" with the proper type
+-FAIL HTMLFormElement interface: document.createElement("form") must inherit property "requestSubmit(optional HTMLElement?)" with the proper type assert_inherits: property "requestSubmit" not found in prototype chain
+-FAIL HTMLFormElement interface: calling requestSubmit(optional HTMLElement?) on document.createElement("form") with too few arguments must throw TypeError assert_inherits: property "requestSubmit" not found in prototype chain
++PASS HTMLFormElement interface: document.createElement("form") must inherit property "requestSubmit(optional HTMLElement?)" with the proper type
++PASS HTMLFormElement interface: calling requestSubmit(optional HTMLElement?) on document.createElement("form") with too few arguments must throw TypeError
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "reset()" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "checkValidity()" with the proper type
+ PASS HTMLFormElement interface: document.createElement("form") must inherit property "reportValidity()" with the proper type

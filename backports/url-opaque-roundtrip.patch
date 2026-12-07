@@ -1,0 +1,19 @@
+--- a/Source/WTF/wtf/URLParser.cpp
++++ b/Source/WTF/wtf/URLParser.cpp
+@@ -1770,7 +1770,16 @@
+             } else if (*c == '/') {
+                 appendToASCIIBuffer('/');
+                 ++c;
+                 m_url.m_pathAfterLastSlash = currentPosition(c);
++            } else if (*c == ' ') {
++                auto next = c;
++                advance<CharacterType, ReportSyntaxViolation::No>(next);
++                if (!next.atEnd() && (*next == '?' || *next == '#')) {
++                    syntaxViolation(c);
++                    percentEncodeByte(' ');
++                } else
++                    appendToASCIIBuffer(' ');
++                ++c;
+             } else {
+                 utf8PercentEncode<isInSimpleEncodeSet>(c);
+                 ++c;

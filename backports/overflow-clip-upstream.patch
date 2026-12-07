@@ -1,0 +1,656 @@
+Subversion Revision: 280431
+diff --git a/Source/WTF/ChangeLog b/Source/WTF/ChangeLog
+index c0858e385fed9f5cabb520efd3938ce90da83431..3b456582ba879312d72b4678e62153179b5447ff 100644
+--- a/Source/WTF/ChangeLog
++++ b/Source/WTF/ChangeLog
+@@ -1,3 +1,14 @@
++2021-07-30  Rob Buis  <rbuis@igalia.com>
++
++        [css-overflow] Implement clip value for overflow
++        https://bugs.webkit.org/show_bug.cgi?id=198230
++
++        Reviewed by Simon Fraser.
++
++        Add preference for overflow: clip support.
++
++        * Scripts/Preferences/WebPreferencesExperimental.yaml:
++
+ 2021-07-28  Jean-Yves Avenard  <jya@apple.com>
+ 
+         [WebAudio] Add webm/opus container support
+diff --git a/Source/WebCore/ChangeLog b/Source/WebCore/ChangeLog
+index 3dabc55867d0591c2b32df2f0dfe2cfb325e71a7..b62573ad185fcfd450b0a62f8f4e2762934740a5 100644
+--- a/Source/WebCore/ChangeLog
++++ b/Source/WebCore/ChangeLog
+@@ -1,3 +1,65 @@
++2021-07-30  Rob Buis  <rbuis@igalia.com>
++
++        [css-overflow] Implement clip value for overflow
++        https://bugs.webkit.org/show_bug.cgi?id=198230
++
++        Reviewed by Simon Fraser.
++
++        Implement overflow: clip. Parsing is like the other
++        overflow values but special logic is added to handle
++        the case where only one of overflow-x/overflow-y uses
++        'clip' [1]. Also adjusts code that computes layout and
++        visual overflow to take overflow: clip into account.
++
++        This matches Chrome and Firefox.
++
++        [1] https://drafts.csswg.org/css-overflow/#propdef-overflow-x
++
++        * css/CSSPrimitiveValueMappings.h:
++        (WebCore::CSSPrimitiveValue::CSSPrimitiveValue):
++        (WebCore::CSSPrimitiveValue::operator Overflow const):
++        * css/CSSProperties.json:
++        * css/parser/CSSParserContext.cpp:
++        (WebCore::operator==):
++        (WebCore::add):
++        * css/parser/CSSParserContext.h:
++        * css/parser/CSSParserFastPaths.cpp:
++        (WebCore::CSSParserFastPaths::isValidKeywordPropertyAndValue):
++        * page/FrameView.cpp: handle scrollbars
++        on viewport element same as overflow: hidden.
++        (WebCore::FrameView::applyOverflowToViewport):
++        * rendering/RenderBox.cpp:
++        (WebCore::RenderBox::updateFromStyle):
++        (WebCore::RenderBox::scrollWidth const): overflow clip
++        forbids all scrolling.
++        (WebCore::RenderBox::scrollHeight const): Ditto.
++        (WebCore::RenderBox::setScrollLeft): Ditto.
++        (WebCore::RenderBox::setScrollTop): Ditto.
++        (WebCore::RenderBox::setScrollPosition): Ditto.
++        (WebCore::RenderBox::requiresLayerWithScrollableArea const): do
++        not create layer with scrollable area for overflow: clip.
++        (WebCore::RenderBox::canBeProgramaticallyScrolled const): overflow clip
++        forbids all scrolling.
++        (WebCore::RenderBox::scrollPosition const): overflow clip
++        forbids all scrolling.
++        (WebCore::RenderBox::overflowClipRect const): only clip the rect horizontally
++        for overflow-x: clip and only vertically for overflow-y: clip.
++        (WebCore::RenderBox::createsNewFormattingContext const): do
++        not create formatting context for overflow: clip.
++        (WebCore::RenderBox::addOverflowFromChild):
++        (WebCore::RenderBox::addLayoutOverflow):
++        (WebCore::RenderBox::layoutOverflowRectForPropagation const):
++        * rendering/RenderObject.cpp:
++        (WebCore::RenderObject::enclosingScrollableContainerForSnapping const):
++        * rendering/RenderObject.h: Add helper method that excludes overflow-x/y: clip.
++        (WebCore::RenderObject::hasPotentiallyScrollableOverflow const):
++        * rendering/style/RenderStyleConstants.cpp:
++        (WebCore::operator<<):
++        * rendering/style/RenderStyleConstants.h:
++        * style/StyleAdjuster.cpp: Add special logic is to handle the case where only
++        one of overflow-x/overflow-y uses 'clip'.
++        (WebCore::Style::Adjuster::adjust const):
++
+ 2021-07-29  Adrian Perez de Castro  <aperez@igalia.com>
+ 
+         [CMake] Use an imported target for the libgcrypt library
+diff --git a/Source/WTF/Scripts/Preferences/WebPreferencesExperimental.yaml b/Source/WTF/Scripts/Preferences/WebPreferencesExperimental.yaml
+index 360a0cd82c8b6c3c8fae4f84e153bca158b364c3..1f94e29ca5a0f00f2260bb4bb5f9f2acee8de298 100644
+--- a/Source/WTF/Scripts/Preferences/WebPreferencesExperimental.yaml
++++ b/Source/WTF/Scripts/Preferences/WebPreferencesExperimental.yaml
+@@ -732,6 +732,18 @@ OpusDecoderEnabled:
+     WebKit:
+       default: true
+ 
++OverflowClipEnabled:
++  type: bool
++  humanReadableName: "CSS overflow: clip support"
++  humanReadableDescription: "Enable CSS overflow: clip support"
++  defaultValue:
++    WebKitLegacy:
++      default: false
++    WebKit:
++      default: false
++    WebCore:
++      default: false
++
+ OverscrollBehaviorEnabled:
+   type: bool
+   humanReadableName: "CSS Overscroll Behavior"
+diff --git a/Source/WebCore/css/CSSPrimitiveValueMappings.h b/Source/WebCore/css/CSSPrimitiveValueMappings.h
+index 559f1ac1fc3e8d3e96625fd4349e8145e279d4c0..94a4b9f3503e313ec089c33b1b491c1c34be32c0 100644
+--- a/Source/WebCore/css/CSSPrimitiveValueMappings.h
++++ b/Source/WebCore/css/CSSPrimitiveValueMappings.h
+@@ -1952,6 +1952,9 @@ template<> inline CSSPrimitiveValue::CSSPrimitiveValue(Overflow e)
+     case Overflow::PagedY:
+         m_value.valueID = CSSValueWebkitPagedY;
+         break;
++    case Overflow::Clip:
++        m_value.valueID = CSSValueClip;
++        break;
+     }
+ }
+ 
+@@ -1973,6 +1976,8 @@ template<> inline CSSPrimitiveValue::operator Overflow() const
+         return Overflow::PagedX;
+     case CSSValueWebkitPagedY:
+         return Overflow::PagedY;
++    case CSSValueClip:
++        return Overflow::Clip;
+     default:
+         break;
+     }
+diff --git a/Source/WebCore/css/CSSProperties.json b/Source/WebCore/css/CSSProperties.json
+index c5cc7876d01dd6b3d87ffb7dba71cc727a0bad50..90f32bbd56c3760dac3c8779e5907389dc4bb9eb 100644
+--- a/Source/WebCore/css/CSSProperties.json
++++ b/Source/WebCore/css/CSSProperties.json
+@@ -3630,6 +3630,7 @@
+             "values": [
+                 "visible",
+                 "hidden",
++                "clip",
+                 "scroll",
+                 "auto"
+             ],
+@@ -3642,6 +3643,7 @@
+             "values": [
+                 "visible",
+                 "hidden",
++                "clip",
+                 "scroll",
+                 "auto",
+                 "-webkit-paged-x",
+diff --git a/Source/WebCore/css/parser/CSSParserContext.cpp b/Source/WebCore/css/parser/CSSParserContext.cpp
+index 9aaa54c467c2629870b76133b2a499ab760fe0c9..284861b155783a9a58a12fb4cfa91bc81ecf6fc1 100644
+--- a/Source/WebCore/css/parser/CSSParserContext.cpp
++++ b/Source/WebCore/css/parser/CSSParserContext.cpp
+@@ -97,6 +97,7 @@ CSSParserContext::CSSParserContext(const Document& document, const URL& sheetBas
+ #if ENABLE(ATTACHMENT_ELEMENT)
+     , attachmentEnabled { RuntimeEnabledFeatures::sharedFeatures().attachmentElementEnabled() }
+ #endif
++    , overflowClipEnabled { document.settings().overflowClipEnabled() }
+ {
+ }
+ 
+@@ -139,6 +140,7 @@ bool operator==(const CSSParserContext& a, const CSSParserContext& b)
+ #if ENABLE(ATTACHMENT_ELEMENT)
+         && a.attachmentEnabled == b.attachmentEnabled
+ #endif
++        && a.overflowClipEnabled == b.overflowClipEnabled
+     ;
+ }
+ 
+@@ -175,7 +177,8 @@ void add(Hasher& hasher, const CSSParserContext& context)
+ #if ENABLE(ATTACHMENT_ELEMENT)
+         | context.attachmentEnabled                         << 22
+ #endif
+-        | context.mode                                      << 23; // This is multiple bits, so keep it last.
++        | context.overflowClipEnabled                       << 23
++        | context.mode                                      << 24; // This is multiple bits, so keep it last.
+     add(hasher, context.baseURL, context.charset, bits);
+ }
+ 
+diff --git a/Source/WebCore/css/parser/CSSParserContext.h b/Source/WebCore/css/parser/CSSParserContext.h
+index 7f9b5606b8e3ced04a66fdec2ffd42875ee042b8..2a008e2a8834538ea2945562b501fa71bb96fb9d 100644
+--- a/Source/WebCore/css/parser/CSSParserContext.h
++++ b/Source/WebCore/css/parser/CSSParserContext.h
+@@ -87,6 +87,8 @@ struct CSSParserContext {
+     bool attachmentEnabled { false };
+ #endif
+ 
++    bool overflowClipEnabled { false };
++
+     CSSParserContext(CSSParserMode, const URL& baseURL = URL());
+     WEBCORE_EXPORT CSSParserContext(const Document&, const URL& baseURL = URL(), const String& charset = emptyString());
+     bool isPropertyRuntimeDisabled(CSSPropertyID) const;
+diff --git a/Source/WebCore/css/parser/CSSParserFastPaths.cpp b/Source/WebCore/css/parser/CSSParserFastPaths.cpp
+index 3d726aa33908bc7bb419f5ff697d50f6b41d9b43..ffc8bf2264ed948987a68383a242af4a5109922c 100644
+--- a/Source/WebCore/css/parser/CSSParserFastPaths.cpp
++++ b/Source/WebCore/css/parser/CSSParserFastPaths.cpp
+@@ -674,8 +674,12 @@ bool CSSParserFastPaths::isValidKeywordPropertyAndValue(CSSPropertyID propertyId
+     case CSSPropertyWordWrap:
+         return valueID == CSSValueNormal || valueID == CSSValueBreakWord;
+     case CSSPropertyOverflowX: // visible | hidden | scroll | auto | overlay (overlay is a synonym for auto)
++        if (context.overflowClipEnabled && valueID == CSSValueClip)
++            return true;
+         return valueID == CSSValueVisible || valueID == CSSValueHidden || valueID == CSSValueScroll || valueID == CSSValueAuto || valueID == CSSValueOverlay;
+     case CSSPropertyOverflowY: // visible | hidden | scroll | auto | overlay | -webkit-paged-x | -webkit-paged-y (overlay is a synonym for auto)
++        if (context.overflowClipEnabled && valueID == CSSValueClip)
++            return true;
+         return valueID == CSSValueVisible || valueID == CSSValueHidden || valueID == CSSValueScroll || valueID == CSSValueAuto || valueID == CSSValueOverlay || valueID == CSSValueWebkitPagedX || valueID == CSSValueWebkitPagedY;
+     case CSSPropertyOverscrollBehaviorX:
+     case CSSPropertyOverscrollBehaviorY:
+diff --git a/Source/WebCore/page/FrameView.cpp b/Source/WebCore/page/FrameView.cpp
+index 4dec390678b6b76ceb314a403ca7fde12cce0d01..5147dd7c97fd263b0d6bb6837705a511e2ced617 100644
+--- a/Source/WebCore/page/FrameView.cpp
++++ b/Source/WebCore/page/FrameView.cpp
+@@ -649,6 +649,7 @@ void FrameView::applyOverflowToViewport(const RenderElement& renderer, Scrollbar
+ 
+     switch (overflowX) {
+     case Overflow::Hidden:
++    case Overflow::Clip:
+         if (overrideHidden)
+             hMode = ScrollbarAuto;
+         else
+@@ -667,6 +668,7 @@ void FrameView::applyOverflowToViewport(const RenderElement& renderer, Scrollbar
+ 
+     switch (overflowY) {
+     case Overflow::Hidden:
++    case Overflow::Clip:
+         if (overrideHidden)
+             vMode = ScrollbarAuto;
+         else
+diff --git a/Source/WebCore/rendering/RenderBox.cpp b/Source/WebCore/rendering/RenderBox.cpp
+index c386444fa29c8c0460e34a82c8156f676b48474b..f0aa2eec590615d96d9f459a957c5697fcb4dfba 100644
+--- a/Source/WebCore/rendering/RenderBox.cpp
++++ b/Source/WebCore/rendering/RenderBox.cpp
+@@ -482,7 +482,7 @@ void RenderBox::updateFromStyle()
+     setFloating(!isOutOfFlowPositioned() && styleToUse.isFloating());
+ 
+     // We also handle <body> and <html>, whose overflow applies to the viewport.
+-    if (styleToUse.overflowX() != Overflow::Visible && !isDocElementRenderer && isRenderBlock()) {
++    if (!(styleToUse.overflowX() == Overflow::Visible && styleToUse.overflowY() == Overflow::Visible) && !isDocElementRenderer && isRenderBlock()) {
+         bool boxHasNonVisibleOverflow = true;
+         if (isBody()) {
+             // Overflow on the body can propagate to the viewport under the following conditions.
+@@ -548,7 +548,7 @@ LayoutUnit RenderBox::clientHeight() const
+ 
+ int RenderBox::scrollWidth() const
+ {
+-    if (hasNonVisibleOverflow() && layer())
++    if (hasPotentiallyScrollableOverflow() && layer())
+         return layer()->scrollWidth();
+     // For objects with visible overflow, this matches IE.
+     // FIXME: Need to work right with writing modes.
+@@ -561,7 +561,7 @@ int RenderBox::scrollWidth() const
+ 
+ int RenderBox::scrollHeight() const
+ {
+-    if (hasNonVisibleOverflow() && layer())
++    if (hasPotentiallyScrollableOverflow() && layer())
+         return layer()->scrollHeight();
+     // For objects with visible overflow, this matches IE.
+     // FIXME: Need to work right with writing modes.
+@@ -597,7 +597,7 @@ static void setupWheelEventMonitor(RenderLayerScrollableArea& scrollableArea)
+ 
+ void RenderBox::setScrollLeft(int newLeft, const ScrollPositionChangeOptions& options)
+ {
+-    if (!hasNonVisibleOverflow() || !layer())
++    if (!hasPotentiallyScrollableOverflow() || !layer())
+         return;
+     auto* scrollableArea = layer()->scrollableArea();
+     ASSERT(scrollableArea);
+@@ -607,7 +607,7 @@ void RenderBox::setScrollLeft(int newLeft, const ScrollPositionChangeOptions& op
+ 
+ void RenderBox::setScrollTop(int newTop, const ScrollPositionChangeOptions& options)
+ {
+-    if (!hasNonVisibleOverflow() || !layer())
++    if (!hasPotentiallyScrollableOverflow() || !layer())
+         return;
+     auto* scrollableArea = layer()->scrollableArea();
+     ASSERT(scrollableArea);
+@@ -617,7 +617,7 @@ void RenderBox::setScrollTop(int newTop, const ScrollPositionChangeOptions& opti
+ 
+ void RenderBox::setScrollPosition(const ScrollPosition& position, const ScrollPositionChangeOptions& options)
+ {
+-    if (!hasNonVisibleOverflow() || !layer())
++    if (!hasPotentiallyScrollableOverflow() || !layer())
+         return;
+     auto* scrollableArea = layer()->scrollableArea();
+     ASSERT(scrollableArea);
+@@ -958,7 +958,7 @@ bool RenderBox::requiresLayerWithScrollableArea() const
+     if (isRenderView() || isDocumentElementRenderer())
+         return true;
+ 
+-    if (hasNonVisibleOverflow())
++    if (hasPotentiallyScrollableOverflow())
+         return true;
+ 
+     if (style().resize() != Resize::None)
+@@ -976,7 +976,7 @@ bool RenderBox::canBeProgramaticallyScrolled() const
+     if (isRenderView())
+         return true;
+ 
+-    if (!hasNonVisibleOverflow())
++    if (!hasPotentiallyScrollableOverflow())
+         return false;
+ 
+     if (hasScrollableOverflowX() || hasScrollableOverflowY())
+@@ -1098,7 +1098,7 @@ bool RenderBox::needsPreferredWidthsRecalculation() const
+ 
+ ScrollPosition RenderBox::scrollPosition() const
+ {
+-    if (!hasNonVisibleOverflow())
++    if (!hasPotentiallyScrollableOverflow())
+         return { 0, 0 };
+ 
+     ASSERT(hasLayer());
+@@ -2042,11 +2042,18 @@ void RenderBox::popContentsClip(PaintInfo& paintInfo, PaintPhase originalPhase,
+ 
+ LayoutRect RenderBox::overflowClipRect(const LayoutPoint& location, RenderFragmentContainer* fragment, OverlayScrollbarSizeRelevancy relevancy, PaintPhase) const
+ {
+-    // FIXME: When overflow-clip (CSS3) is implemented, we'll obtain the property
+-    // here.
+     LayoutRect clipRect = borderBoxRectInFragment(fragment);
+     clipRect.setLocation(location + clipRect.location() + LayoutSize(borderLeft(), borderTop()));
+     clipRect.setSize(clipRect.size() - LayoutSize(borderLeft() + borderRight(), borderTop() + borderBottom()));
++    if (style().overflowX() == Overflow::Clip && style().overflowY() == Overflow::Visible) {
++        LayoutRect infRect = LayoutRect::infiniteRect();
++        clipRect.setY(infRect.y());
++        clipRect.setHeight(infRect.height());
++    } else if (style().overflowY() == Overflow::Clip && style().overflowX() == Overflow::Visible) {
++        LayoutRect infRect = LayoutRect::infiniteRect();
++        clipRect.setX(infRect.x());
++        clipRect.setWidth(infRect.width());
++    }
+ 
+     // Subtract out scrollbars if we have them.
+     if (auto* scrollableArea = layer() ? layer()->scrollableArea() : nullptr) {
+@@ -4803,7 +4810,7 @@ bool RenderBox::shrinkToAvoidFloats() const
+ 
+ bool RenderBox::createsNewFormattingContext() const
+ {
+-    return isInlineBlockOrInlineTable() || isFloatingOrOutOfFlowPositioned() || hasNonVisibleOverflow() || isFlexItemIncludingDeprecated()
++    return isInlineBlockOrInlineTable() || isFloatingOrOutOfFlowPositioned() || hasPotentiallyScrollableOverflow() || isFlexItemIncludingDeprecated()
+         || isTableCell() || isTableCaption() || isFieldset() || isWritingModeRoot() || isDocumentElementRenderer() || isRenderFragmentedFlow() || isRenderFragmentContainer()
+         || style().containsLayout() || isGridItem() || style().specifiesColumns() || style().columnSpan() == ColumnSpan::All || style().display() == DisplayType::FlowRoot;
+ }
+@@ -4891,7 +4898,7 @@ void RenderBox::addOverflowFromChild(const RenderBox* child, const LayoutSize& d
+     // Add in visual overflow from the child.  Even if the child clips its overflow, it may still
+     // have visual overflow of its own set from box shadows or reflections. It is unnecessary to propagate this
+     // overflow if we are clipping our own overflow.
+-    if (child->hasSelfPaintingLayer() || hasNonVisibleOverflow())
++    if (child->hasSelfPaintingLayer() || hasPotentiallyScrollableOverflow())
+         return;
+     LayoutRect childVisualOverflowRect = child->visualOverflowRectForPropagation(&style());
+     childVisualOverflowRect.move(delta);
+@@ -4906,7 +4913,7 @@ void RenderBox::addLayoutOverflow(const LayoutRect& rect)
+     
+     // For overflow clip objects, we don't want to propagate overflow into unreachable areas.
+     LayoutRect overflowRect(rect);
+-    if (hasNonVisibleOverflow() || isRenderView()) {
++    if (hasPotentiallyScrollableOverflow() || isRenderView()) {
+         // Overflow is in the block's coordinate space and thus is flipped for horizontal-bt and vertical-rl 
+         // writing modes. At this stage that is actually a simplification, since we can treat horizontal-tb/bt as the same
+         // and vertical-lr/rl as the same.
+@@ -5051,10 +5058,22 @@ LayoutRect RenderBox::logicalLayoutOverflowRectForPropagation(const RenderStyle*
+ 
+ LayoutRect RenderBox::layoutOverflowRectForPropagation(const RenderStyle* parentStyle) const
+ {
+-    // Only propagate interior layout overflow if we don't clip it.
++    // Only propagate interior layout overflow if we don't completely clip it.
+     LayoutRect rect = borderBoxRect();
+-    if (!shouldApplyLayoutContainment(*this) && !hasNonVisibleOverflow())
+-        rect.unite(layoutOverflowRect());
++    if (!shouldApplyLayoutContainment(*this)) {
++        if (style().overflowX() == Overflow::Clip && style().overflowY() == Overflow::Visible) {
++            LayoutRect clippedOverflowRect = layoutOverflowRect();
++            clippedOverflowRect.setX(rect.x());
++            clippedOverflowRect.setWidth(rect.width());
++            rect.unite(clippedOverflowRect);
++        } else if (style().overflowY() == Overflow::Clip && style().overflowX() == Overflow::Visible) {
++            LayoutRect clippedOverflowRect = layoutOverflowRect();
++            clippedOverflowRect.setY(rect.y());
++            clippedOverflowRect.setHeight(rect.height());
++            rect.unite(clippedOverflowRect);
++        } else if (!hasNonVisibleOverflow())
++            rect.unite(layoutOverflowRect());
++    }
+ 
+     bool hasTransform = this->hasTransform();
+     // While a stickily positioned renderer is also inflow positioned, they stretch the overflow rect with their inflow geometry
+diff --git a/Source/WebCore/rendering/RenderObject.cpp b/Source/WebCore/rendering/RenderObject.cpp
+index 41ad9ab5aa4cf4bed693a9f82aac2e47c176184a..2658d4a8f2b43bef9a85b10af76d0ec7182fe921 100644
+--- a/Source/WebCore/rendering/RenderObject.cpp
++++ b/Source/WebCore/rendering/RenderObject.cpp
+@@ -481,7 +481,7 @@ RenderBox* RenderObject::enclosingScrollableContainerForSnapping() const
+         // want to return this as our container. Instead we should use the root element.
+         if (candidate->isRenderView())
+             break;
+-        if (candidate->hasNonVisibleOverflow())
++        if (candidate->hasPotentiallyScrollableOverflow())
+             return downcast<RenderBox>(candidate);
+     }
+ 
+diff --git a/Source/WebCore/rendering/RenderObject.h b/Source/WebCore/rendering/RenderObject.h
+index a79590ffac08e2b5c08295de1ae7e269847db92c..2fd96879022a6a3b8acc316af1e1504a623274e7 100644
+--- a/Source/WebCore/rendering/RenderObject.h
++++ b/Source/WebCore/rendering/RenderObject.h
+@@ -437,6 +437,8 @@ public:
+ 
+     bool hasNonVisibleOverflow() const { return m_bitfields.hasNonVisibleOverflow(); }
+ 
++    bool hasPotentiallyScrollableOverflow() const;
++
+     bool hasTransformRelatedProperty() const { return m_bitfields.hasTransformRelatedProperty(); } // Transform, perspective or transform-style: preserve-3d.
+     bool hasTransform() const { return hasTransformRelatedProperty() && (style().hasTransform() || style().translate() || style().scale() || style().rotate()); }
+ 
+@@ -1187,6 +1189,13 @@ inline bool RenderObject::isAtomicInlineLevelBox() const
+     return style().isDisplayInlineType() && !(style().display() == DisplayType::Inline && !isReplaced());
+ }
+ 
++inline bool RenderObject::hasPotentiallyScrollableOverflow() const
++{
++    // We only need to test one overflow dimension since 'visible' and 'clip' always get accompanied
++    // with 'clip' or 'visible' in the other dimension (see Style::Adjuster::adjust).
++    return hasNonVisibleOverflow() && style().overflowX() != Overflow::Clip && style().overflowX() != Overflow::Visible;
++}
++
+ WTF::TextStream& operator<<(WTF::TextStream&, const RenderObject&);
+ 
+ #if ENABLE(TREE_DEBUGGING)
+diff --git a/Source/WebCore/rendering/style/RenderStyleConstants.cpp b/Source/WebCore/rendering/style/RenderStyleConstants.cpp
+index b8ca6826b10167b8a4db8bbe3ef28d7482976ab7..46a592cbd4b0dfbb77005b0e85df9396614382ea 100644
+--- a/Source/WebCore/rendering/style/RenderStyleConstants.cpp
++++ b/Source/WebCore/rendering/style/RenderStyleConstants.cpp
+@@ -802,6 +802,7 @@ TextStream& operator<<(TextStream& ts, Overflow overflow)
+     case Overflow::Auto: ts << "auto"; break;
+     case Overflow::PagedX: ts << "paged-x"; break;
+     case Overflow::PagedY: ts << "paged-y"; break;
++    case Overflow::Clip: ts << "clip"; break;
+     }
+     return ts;
+ }
+diff --git a/Source/WebCore/rendering/style/RenderStyleConstants.h b/Source/WebCore/rendering/style/RenderStyleConstants.h
+index d94d4a5d6ae90e1bf50684a0b1a0ffdeabb561da..839bdc20abf9612a31711e1c3090e524c5778411 100644
+--- a/Source/WebCore/rendering/style/RenderStyleConstants.h
++++ b/Source/WebCore/rendering/style/RenderStyleConstants.h
+@@ -275,6 +275,7 @@ enum class BoxSizing : uint8_t {
+ enum class Overflow : uint8_t {
+     Visible,
+     Hidden,
++    Clip,
+     Scroll,
+     Auto,
+     PagedX,
+diff --git a/Source/WebCore/style/StyleAdjuster.cpp b/Source/WebCore/style/StyleAdjuster.cpp
+index 7e5e5255a722cd2bb051f3de161a3b902b34785c..80384dd16ab952c23849b6fe1cd83f0199a5ce1e 100644
+--- a/Source/WebCore/style/StyleAdjuster.cpp
++++ b/Source/WebCore/style/StyleAdjuster.cpp
+@@ -412,14 +412,25 @@ void Adjuster::adjust(RenderStyle& style, const RenderStyle* userAgentAppearance
+     else
+         style.setTextDecorationsInEffect(style.textDecoration());
+ 
+-    // If either overflow value is not visible, change to auto.
+-    if (style.overflowX() == Overflow::Visible && style.overflowY() != Overflow::Visible) {
+-        // FIXME: Once we implement pagination controls, overflow-x should default to hidden
+-        // if overflow-y is set to -webkit-paged-x or -webkit-page-y. For now, we'll let it
+-        // default to auto so we can at least scroll through the pages.
+-        style.setOverflowX(Overflow::Auto);
+-    } else if (style.overflowY() == Overflow::Visible && style.overflowX() != Overflow::Visible)
+-        style.setOverflowY(Overflow::Auto);
++    auto overflowReplacement = [] (Overflow overflow, Overflow overflowInOtherDimension) -> std::optional<Overflow> {
++        if (overflow != Overflow::Visible && overflow != Overflow::Clip) {
++            if (overflowInOtherDimension == Overflow::Visible)
++                return Overflow::Auto;
++            if (overflowInOtherDimension == Overflow::Clip)
++                return Overflow::Hidden;
++        }
++        return std::nullopt;
++    };
++
++    // If either overflow value is not visible, change to auto. Similarly if either overflow
++    // value is not clip, change to hidden.
++    // FIXME: Once we implement pagination controls, overflow-x should default to hidden
++    // if overflow-y is set to -webkit-paged-x or -webkit-page-y. For now, we'll let it
++    // default to auto so we can at least scroll through the pages.
++    if (auto replacement = overflowReplacement(style.overflowY(), style.overflowX()))
++        style.setOverflowX(*replacement);
++    else if (auto replacement = overflowReplacement(style.overflowX(), style.overflowY()))
++        style.setOverflowY(*replacement);
+ 
+     // Call setStylesForPaginationMode() if a pagination mode is set for any non-root elements. If these
+     // styles are specified on a root element, then they will be incorporated in
+diff --git a/LayoutTests/ChangeLog b/LayoutTests/ChangeLog
+index 17c338f1fcb8c388d40c86e34d8d5c387f99a3ca..f7ad79135951a6ab6ba00759d45843ee41711fce 100644
+--- a/LayoutTests/ChangeLog
++++ b/LayoutTests/ChangeLog
+@@ -1,3 +1,12 @@
++2021-07-30  Rob Buis  <rbuis@igalia.com>
++
++        [css-overflow] Implement clip value for overflow
++        https://bugs.webkit.org/show_bug.cgi?id=198230
++
++        Reviewed by Simon Fraser.
++
++        * TestExpectations:
++
+ 2021-07-29  Chris Dumez  <cdumez@apple.com>
+ 
+         Unreviewed, unskip storage/indexeddb/detached-iframe.html now that it is no longer flaky after r280426.
+diff --git a/LayoutTests/imported/w3c/ChangeLog b/LayoutTests/imported/w3c/ChangeLog
+index 4da1ba550847aefb8d04c50701467b3bc6b4233c..f75fabd0865da9e043bb7c84840ca2959ab80b85 100644
+--- a/LayoutTests/imported/w3c/ChangeLog
++++ b/LayoutTests/imported/w3c/ChangeLog
+@@ -1,3 +1,15 @@
++2021-07-30  Rob Buis  <rbuis@igalia.com>
++
++        [css-overflow] Implement clip value for overflow
++        https://bugs.webkit.org/show_bug.cgi?id=198230
++
++        Reviewed by Simon Fraser.
++
++        * web-platform-tests/css/css-overflow/overflow-clip-hit-testing-expected.txt: Added.
++        * web-platform-tests/css/css-overflow/overflow-clip-scroll-size-expected.txt: Added.
++        * web-platform-tests/css/css-overflow/parsing/overflow-computed-expected.txt:
++        * web-platform-tests/css/css-overflow/parsing/overflow-valid-expected.txt:
++
+ 2021-07-28  Sihui Liu  <sihui_liu@apple.com>
+ 
+         Implement IDBTransaction.durability
+diff --git a/LayoutTests/TestExpectations b/LayoutTests/TestExpectations
+index d976eb828aec45622ec6036c0e87ff5d1e187429..c7787263ed41e82e791417042febe5b34c81c559 100644
+--- a/LayoutTests/TestExpectations
++++ b/LayoutTests/TestExpectations
+@@ -4632,8 +4632,6 @@ webkit.org/b/214458 imported/w3c/web-platform-tests/css/css-multicol/multicol-fi
+ webkit.org/b/214458 imported/w3c/web-platform-tests/css/css-multicol/multicol-list-item-002.html [ ImageOnlyFailure ]
+ webkit.org/b/214458 imported/w3c/web-platform-tests/css/css-multicol/nested-with-too-tall-line.html [ ImageOnlyFailure ]
+ 
+-webkit.org/b/214459 imported/w3c/web-platform-tests/css/css-overflow/clip-001.html [ ImageOnlyFailure ]
+-webkit.org/b/214459 imported/w3c/web-platform-tests/css/css-overflow/dynamic-visible-to-clip-001.html [ ImageOnlyFailure ]
+ webkit.org/b/214459 imported/w3c/web-platform-tests/css/css-overflow/text-overflow-ellipsis-editing-input.html [ ImageOnlyFailure ]
+ webkit.org/b/214459 imported/w3c/web-platform-tests/css/css-overflow/text-overflow-ellipsis-vertical-001.html [ ImageOnlyFailure ]
+ webkit.org/b/214459 imported/w3c/web-platform-tests/css/css-overflow/text-overflow-ellipsis-vertical-rtl-001.html [ ImageOnlyFailure ]
+@@ -5097,17 +5095,8 @@ webkit.org/b/227849 imported/w3c/web-platform-tests/css/css-overflow/overflow-bo
+ webkit.org/b/227849 imported/w3c/web-platform-tests/css/css-overflow/overflow-body-propagation-009.html [ Skip ]
+ webkit.org/b/227849 imported/w3c/web-platform-tests/css/css-overflow/overflow-body-propagation-010.html [ Skip ]
+ webkit.org/b/227849 imported/w3c/web-platform-tests/css/css-overflow/overflow-body-propagation-011.html [ Skip ]
+-webkit.org/b/198230 imported/w3c/web-platform-tests/css/css-overflow/clip-002.html [ Skip ]
+ webkit.org/b/198230 imported/w3c/web-platform-tests/css/css-overflow/clip-003.html [ Skip ]
+-webkit.org/b/198230 imported/w3c/web-platform-tests/css/css-overflow/clip-004.html [ Skip ]
+-webkit.org/b/198230 imported/w3c/web-platform-tests/css/css-overflow/clip-005.html [ Skip ]
+-webkit.org/b/198230 imported/w3c/web-platform-tests/css/css-overflow/clip-006.html [ Skip ]
+-webkit.org/b/198230 imported/w3c/web-platform-tests/css/css-overflow/clip-007.html [ Skip ]
+-webkit.org/b/198230 imported/w3c/web-platform-tests/css/css-overflow/overflow-clip-cant-scroll.html [ Skip ]
+-webkit.org/b/198230 imported/w3c/web-platform-tests/css/css-overflow/overflow-clip-content-visual-overflow.html [ Skip ]
+ webkit.org/b/198230 imported/w3c/web-platform-tests/css/css-overflow/overflow-clip-margin-intersection-observer.html [ Skip ]
+-webkit.org/b/198230 imported/w3c/web-platform-tests/css/css-overflow/overflow-clip-scroll-size.html [ Skip ]
+-webkit.org/b/198230 imported/w3c/web-platform-tests/css/css-overflow/overflow-clip-hit-testing.html [ Skip ]
+ webkit.org/b/198230 imported/w3c/web-platform-tests/css/css-overflow/overflow-clip-margin-invalidation.html [ Skip ]
+ webkit.org/b/198230 imported/w3c/web-platform-tests/css/css-overflow/overflow-clip-margin-001.html [ Skip ]
+ webkit.org/b/198230 imported/w3c/web-platform-tests/css/css-overflow/overflow-clip-margin-002.html [ Skip ]
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/css/css-overflow/overflow-clip-hit-testing-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/css/css-overflow/overflow-clip-hit-testing-expected.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..d574c60c5bedb4aa2888fdb8ca7e52f7c82f47ca
+--- /dev/null
++++ b/LayoutTests/imported/w3c/web-platform-tests/css/css-overflow/overflow-clip-hit-testing-expected.txt
+@@ -0,0 +1,3 @@
++
++PASS Ensure elements in overflow:visible are returned from elementFromPoint
++
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/css/css-overflow/overflow-clip-scroll-size-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/css/css-overflow/overflow-clip-scroll-size-expected.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..a56a30e9f2ecc12a97bcb1de3ee783540fc7c16b
+--- /dev/null
++++ b/LayoutTests/imported/w3c/web-platform-tests/css/css-overflow/overflow-clip-scroll-size-expected.txt
+@@ -0,0 +1,4 @@
++
++PASS scroll size should match that of size specified by overflow: clip
++FAIL scroll size should take into account border size and overflow-clip-margin assert_equals: expected 105 but got 104
++
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/css/css-overflow/parsing/overflow-computed-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/css/css-overflow/parsing/overflow-computed-expected.txt
+index 72cecf7a87c29fcef21372fd0b76ad38459040ea..0de884d1d7b5ca1120876c6578be1e7568f81b68 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/css/css-overflow/parsing/overflow-computed-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/css/css-overflow/parsing/overflow-computed-expected.txt
+@@ -1,31 +1,31 @@
+ 
+ PASS Property overflow value 'visible'
+ PASS Property overflow value 'hidden'
+-FAIL Property overflow value 'clip' assert_true: 'clip' is a supported value for overflow. expected true got false
++PASS Property overflow value 'clip'
+ PASS Property overflow value 'scroll'
+ PASS Property overflow value 'auto'
+ PASS Property overflow value 'auto auto'
+-FAIL Property overflow value 'auto clip' assert_true: 'auto clip' is a supported value for overflow. expected true got false
++PASS Property overflow value 'auto clip'
+ PASS Property overflow value 'auto visible'
+-FAIL Property overflow value 'clip auto' assert_true: 'clip auto' is a supported value for overflow. expected true got false
+-FAIL Property overflow value 'clip clip' assert_true: 'clip clip' is a supported value for overflow. expected true got false
+-FAIL Property overflow value 'clip hidden' assert_true: 'clip hidden' is a supported value for overflow. expected true got false
+-FAIL Property overflow value 'clip scroll' assert_true: 'clip scroll' is a supported value for overflow. expected true got false
+-FAIL Property overflow value 'clip visible' assert_true: 'clip visible' is a supported value for overflow. expected true got false
+-FAIL Property overflow value 'hidden clip' assert_true: 'hidden clip' is a supported value for overflow. expected true got false
++PASS Property overflow value 'clip auto'
++PASS Property overflow value 'clip clip'
++PASS Property overflow value 'clip hidden'
++PASS Property overflow value 'clip scroll'
++PASS Property overflow value 'clip visible'
++PASS Property overflow value 'hidden clip'
+ PASS Property overflow value 'hidden visible'
+ PASS Property overflow value 'scroll auto'
+-FAIL Property overflow value 'scroll clip' assert_true: 'scroll clip' is a supported value for overflow. expected true got false
++PASS Property overflow value 'scroll clip'
+ PASS Property overflow value 'scroll visible'
+ PASS Property overflow value 'visible auto'
+ PASS Property overflow value 'visible hidden'
+ PASS Property overflow value 'visible scroll'
+-FAIL Property overflow value 'visible clip' assert_true: 'visible clip' is a supported value for overflow. expected true got false
++PASS Property overflow value 'visible clip'
+ PASS Property overflow value 'visible visible'
+ PASS Property overflow-x value 'scroll'
+ PASS Property overflow-x value 'hidden'
+ PASS Property overflow-x value 'visible'
+-FAIL Property overflow-y value 'clip' assert_true: 'clip' is a supported value for overflow-y. expected true got false
++PASS Property overflow-y value 'clip'
+ PASS Property overflow-y value 'auto'
+ PASS Property overflow-y value 'visible'
+ FAIL Property overflow-block value 'hidden' assert_true: overflow-block doesn't seem to be supported in the computed style expected true got false
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/css/css-overflow/parsing/overflow-valid-expected.txt b/LayoutTests/imported/w3c/web-platform-tests/css/css-overflow/parsing/overflow-valid-expected.txt
+index 7041efd978c4b0ca4a25214de9bfca58f004f7ef..2aa4a06146a314a94bdaabaaefcb12142b8dcf12 100644
+--- a/LayoutTests/imported/w3c/web-platform-tests/css/css-overflow/parsing/overflow-valid-expected.txt
++++ b/LayoutTests/imported/w3c/web-platform-tests/css/css-overflow/parsing/overflow-valid-expected.txt
+@@ -1,17 +1,17 @@
+ 
+ PASS e.style['overflow'] = "visible" should set the property value
+ PASS e.style['overflow'] = "hidden" should set the property value
+-FAIL e.style['overflow'] = "clip" should set the property value assert_not_equals: property should be set got disallowed value ""
++PASS e.style['overflow'] = "clip" should set the property value
+ PASS e.style['overflow'] = "scroll" should set the property value
+ PASS e.style['overflow'] = "auto" should set the property value
+ PASS e.style['overflow'] = "visible visible" should set the property value
+ PASS e.style['overflow'] = "hidden visible" should set the property value
+-FAIL e.style['overflow'] = "clip clip" should set the property value assert_not_equals: property should be set got disallowed value ""
++PASS e.style['overflow'] = "clip clip" should set the property value
+ PASS e.style['overflow'] = "scroll auto" should set the property value
+ PASS e.style['overflow'] = "auto auto" should set the property value
+ PASS e.style['overflow-x'] = "visible" should set the property value
+ PASS e.style['overflow-x'] = "scroll" should set the property value
+-FAIL e.style['overflow-y'] = "clip" should set the property value assert_not_equals: property should be set got disallowed value ""
++PASS e.style['overflow-y'] = "clip" should set the property value
+ PASS e.style['overflow-y'] = "auto" should set the property value
+ FAIL e.style['overflow-block'] = "hidden" should set the property value assert_not_equals: property should be set got disallowed value ""
+ FAIL e.style['overflow-block'] = "clip" should set the property value assert_not_equals: property should be set got disallowed value ""

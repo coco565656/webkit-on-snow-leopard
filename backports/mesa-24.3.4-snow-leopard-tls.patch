@@ -1,0 +1,224 @@
+diff --git a/src/mapi/glapi/glapi.h b/src/mapi/glapi/glapi.h
+index cc0a95a..0898fd2 100644
+--- a/src/mapi/glapi/glapi.h
++++ b/src/mapi/glapi/glapi.h
+@@ -77,6 +77,7 @@ typedef void (*_glapi_nop_handler_proc)(const char *name);
+ 
+ struct _glapi_table;
+ 
++#if !WK610_USE_PTHREAD_TLS
+ #if DETECT_OS_WINDOWS
+ extern __THREAD_INITIAL_EXEC struct _glapi_table * _glapi_tls_Dispatch;
+ extern __THREAD_INITIAL_EXEC void * _glapi_tls_Context;
+@@ -84,11 +85,12 @@ extern __THREAD_INITIAL_EXEC void * _glapi_tls_Context;
+ _GLAPI_EXPORT extern __THREAD_INITIAL_EXEC struct _glapi_table * _glapi_tls_Dispatch;
+ _GLAPI_EXPORT extern __THREAD_INITIAL_EXEC void * _glapi_tls_Context;
+ #endif
++#endif
+ 
+ _GLAPI_EXPORT extern const struct _glapi_table *_glapi_Dispatch;
+ _GLAPI_EXPORT extern const void *_glapi_Context;
+ 
+-#if DETECT_OS_WINDOWS && !defined(MAPI_MODE_UTIL) && !defined(MAPI_MODE_GLAPI)
++#if WK610_USE_PTHREAD_TLS || (DETECT_OS_WINDOWS && !defined(MAPI_MODE_UTIL) && !defined(MAPI_MODE_GLAPI))
+ # define GET_DISPATCH() _glapi_get_dispatch()
+ # define GET_CURRENT_CONTEXT(C)  struct gl_context *C = (struct gl_context *) _glapi_get_context()
+ #else
+diff --git a/src/mapi/u_current.c b/src/mapi/u_current.c
+index ba66712..7a7f041 100644
+--- a/src/mapi/u_current.c
++++ b/src/mapi/u_current.c
+@@ -49,6 +49,7 @@
+  */
+ 
+ #include "c11/threads.h"
++#include <stdlib.h>
+ #include "util/u_thread.h"
+ #include "u_current.h"
+ 
+@@ -86,10 +87,23 @@ extern void (*__glapi_noop_table[])(void);
+  */
+ /*@{*/
+ 
++#if WK610_USE_PTHREAD_TLS
++static once_flag glapi_keys_ready = ONCE_FLAG_INIT;
++static tss_t glapi_dispatch_key;
++static tss_t glapi_context_key;
++
++static void create_glapi_keys(void)
++{
++   if (tss_create(&glapi_dispatch_key, NULL) != thrd_success
++       || tss_create(&glapi_context_key, NULL) != thrd_success)
++      abort();
++}
++#else
+ __THREAD_INITIAL_EXEC struct _glapi_table *_glapi_tls_Dispatch
+    = (struct _glapi_table *) table_noop_array;
+ 
+ __THREAD_INITIAL_EXEC void *_glapi_tls_Context;
++#endif
+ 
+ /* not used, but defined for compatibility */
+ const struct _glapi_table *_glapi_Dispatch;
+@@ -117,7 +131,13 @@ _glapi_check_multithread(void)
+ void
+ _glapi_set_context(void *ptr)
+ {
++#if WK610_USE_PTHREAD_TLS
++   call_once(&glapi_keys_ready, create_glapi_keys);
++   if (tss_set(glapi_context_key, ptr) != thrd_success)
++      abort();
++#else
+    _glapi_tls_Context = ptr;
++#endif
+ }
+ 
+ /**
+@@ -128,7 +148,12 @@ _glapi_set_context(void *ptr)
+ void *
+ _glapi_get_context(void)
+ {
++#if WK610_USE_PTHREAD_TLS
++   call_once(&glapi_keys_ready, create_glapi_keys);
++   return tss_get(glapi_context_key);
++#else
+    return _glapi_tls_Context;
++#endif
+ }
+ 
+ /**
+@@ -144,7 +169,13 @@ _glapi_set_dispatch(struct _glapi_table *tbl)
+    if (!tbl)
+       tbl = (struct _glapi_table *) table_noop_array;
+ 
++#if WK610_USE_PTHREAD_TLS
++   call_once(&glapi_keys_ready, create_glapi_keys);
++   if (tss_set(glapi_dispatch_key, tbl) != thrd_success)
++      abort();
++#else
+    _glapi_tls_Dispatch = tbl;
++#endif
+ }
+ 
+ /**
+@@ -153,5 +184,11 @@ _glapi_set_dispatch(struct _glapi_table *tbl)
+ struct _glapi_table *
+ _glapi_get_dispatch(void)
+ {
++#if WK610_USE_PTHREAD_TLS
++   call_once(&glapi_keys_ready, create_glapi_keys);
++   struct _glapi_table *dispatch = tss_get(glapi_dispatch_key);
++   return dispatch ? dispatch : (struct _glapi_table *) table_noop_array;
++#else
+    return _glapi_tls_Dispatch;
++#endif
+ }
+diff --git a/src/util/u_call_once.c b/src/util/u_call_once.c
+index e16a3cf..1988b9a 100644
+--- a/src/util/u_call_once.c
++++ b/src/util/u_call_once.c
+@@ -4,6 +4,8 @@
+  */
+ 
+ #include "u_call_once.h"
++#include "u_thread.h"
++#include <stdlib.h>
+ 
+ struct util_call_once_context_t
+ {
+@@ -11,20 +13,52 @@ struct util_call_once_context_t
+    util_call_once_data_func func;
+ };
+ 
++#if WK610_USE_PTHREAD_TLS
++static tss_t call_once_key;
++static once_flag call_once_key_ready = ONCE_FLAG_INIT;
++
++static void init_call_once_key(void)
++{
++   if (tss_create(&call_once_key, NULL) != thrd_success)
++      abort();
++}
++
++static struct util_call_once_context_t *get_call_once_context(void)
++{
++   return tss_get(call_once_key);
++}
++#else
+ static thread_local struct util_call_once_context_t call_once_context;
+ 
++static struct util_call_once_context_t *get_call_once_context(void)
++{
++   return &call_once_context;
++}
++#endif
++
+ static void
+ util_call_once_data_slow_once(void)
+ {
+-   struct util_call_once_context_t *once_context = &call_once_context;
+-   once_context->func(once_context->data);
++   struct util_call_once_context_t *context = get_call_once_context();
++   context->func(context->data);
+ }
+ 
+ void
+ util_call_once_data_slow(once_flag *once, util_call_once_data_func func, const void *data)
+ {
+-   struct util_call_once_context_t *once_context = &call_once_context;
+-   once_context->data = data;
+-   once_context->func = func;
++#if WK610_USE_PTHREAD_TLS
++   call_once(&call_once_key_ready, init_call_once_key);
++   void *previous = tss_get(call_once_key);
++   struct util_call_once_context_t context = { data, func };
++   if (tss_set(call_once_key, &context) != thrd_success)
++      abort();
++   call_once(once, util_call_once_data_slow_once);
++   if (tss_set(call_once_key, previous) != thrd_success)
++      abort();
++#else
++   struct util_call_once_context_t *context = get_call_once_context();
++   context->data = data;
++   context->func = func;
+    call_once(once, util_call_once_data_slow_once);
++#endif
+ }
+diff --git a/src/util/u_qsort.cpp b/src/util/u_qsort.cpp
+index 76f374e..e076445 100644
+--- a/src/util/u_qsort.cpp
++++ b/src/util/u_qsort.cpp
+@@ -22,6 +22,7 @@
+  */
+ 
+ #include "u_qsort.h"
++#if !defined(HAVE_GNU_QSORT_R) && !defined(HAVE_BSD_QSORT_R) && !HAVE_QSORT_S
+ #include <thread>
+ 
+ thread_local int (*tl_qsort_r_compar)(const void *, const void *, void *);
+@@ -43,6 +44,8 @@ util_tls_qsort_r(void *base, size_t nmemb, size_t size,
+    return qsort(base, nmemb, size, qsort_r_compar);
+ }
+ 
++#endif
++
+ int
+ util_qsort_adapter(void *ctx, const void *elem1, const void *elem2)
+ {
+diff --git a/src/util/u_thread.h b/src/util/u_thread.h
+index b5c7667..8907676 100644
+--- a/src/util/u_thread.h
++++ b/src/util/u_thread.h
+@@ -35,6 +35,12 @@
+ #include "c11/threads.h"
+ #include "detect_os.h"
+ 
++#if DETECT_OS_APPLE && __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 1070
++#define WK610_USE_PTHREAD_TLS 1
++#else
++#define WK610_USE_PTHREAD_TLS 0
++#endif
++
+ /* Some highly performance-sensitive thread-local variables like the current GL
+  * context are declared with the initial-exec model on Linux.  glibc allocates a
+  * fixed number of extra slots for initial-exec TLS variables at startup, and

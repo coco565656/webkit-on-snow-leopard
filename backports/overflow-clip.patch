@@ -1,0 +1,291 @@
+--- a/Source/WebCore/css/CSSPrimitiveValueMappings.h
++++ b/Source/WebCore/css/CSSPrimitiveValueMappings.h
+@@ -2176,6 +2176,9 @@
+     case Overflow::PagedY:
+         m_value.valueID = CSSValueWebkitPagedY;
+         break;
++    case Overflow::Clip:
++        m_value.valueID = CSSValueClip;
++        break;
+     }
+ }
+ 
+@@ -2197,6 +2200,8 @@
+         return Overflow::PagedX;
+     case CSSValueWebkitPagedY:
+         return Overflow::PagedY;
++    case CSSValueClip:
++        return Overflow::Clip;
+     default:
+         break;
+     }
+--- a/Source/WebCore/css/CSSProperties.json
++++ b/Source/WebCore/css/CSSProperties.json
+@@ -3266,6 +3266,7 @@
+             "values": [
+                 "visible",
+                 "hidden",
++                "clip",
+                 "scroll",
+                 "auto"
+             ],
+@@ -3278,6 +3279,7 @@
+             "values": [
+                 "visible",
+                 "hidden",
++                "clip",
+                 "scroll",
+                 "auto",
+                 "-webkit-paged-x",
+--- a/Source/WebCore/css/parser/CSSParserFastPaths.cpp
++++ b/Source/WebCore/css/parser/CSSParserFastPaths.cpp
+@@ -587,9 +587,9 @@
+     case CSSPropertyWordWrap:
+         return valueID == CSSValueNormal || valueID == CSSValueBreakWord;
+     case CSSPropertyOverflowX: // visible | hidden | scroll | auto | overlay (overlay is a synonym for auto)
+-        return valueID == CSSValueVisible || valueID == CSSValueHidden || valueID == CSSValueScroll || valueID == CSSValueAuto || valueID == CSSValueOverlay;
++        return valueID == CSSValueVisible || valueID == CSSValueHidden || valueID == CSSValueClip || valueID == CSSValueScroll || valueID == CSSValueAuto || valueID == CSSValueOverlay;
+     case CSSPropertyOverflowY: // visible | hidden | scroll | auto | overlay | -webkit-paged-x | -webkit-paged-y (overlay is a synonym for auto)
+-        return valueID == CSSValueVisible || valueID == CSSValueHidden || valueID == CSSValueScroll || valueID == CSSValueAuto || valueID == CSSValueOverlay || valueID == CSSValueWebkitPagedX || valueID == CSSValueWebkitPagedY;
++        return valueID == CSSValueVisible || valueID == CSSValueHidden || valueID == CSSValueClip || valueID == CSSValueScroll || valueID == CSSValueAuto || valueID == CSSValueOverlay || valueID == CSSValueWebkitPagedX || valueID == CSSValueWebkitPagedY;
+     case CSSPropertyBreakAfter:
+     case CSSPropertyBreakBefore:
+         return valueID == CSSValueAuto || valueID == CSSValueAvoid || valueID == CSSValueAvoidPage || valueID == CSSValuePage || valueID == CSSValueLeft || valueID == CSSValueRight || valueID == CSSValueRecto || valueID == CSSValueVerso || valueID == CSSValueAvoidColumn || valueID == CSSValueColumn;
+--- a/Source/WebCore/page/FrameView.cpp
++++ b/Source/WebCore/page/FrameView.cpp
+@@ -660,6 +660,7 @@
+ 
+     switch (overflowX) {
+     case Overflow::Hidden:
++    case Overflow::Clip:
+         if (overrideHidden)
+             hMode = ScrollbarAuto;
+         else
+@@ -678,6 +679,7 @@
+ 
+     switch (overflowY) {
+     case Overflow::Hidden:
++    case Overflow::Clip:
+         if (overrideHidden)
+             vMode = ScrollbarAuto;
+         else
+--- a/Source/WebCore/rendering/RenderBox.cpp
++++ b/Source/WebCore/rendering/RenderBox.cpp
+@@ -470,7 +470,7 @@
+     setFloating(!isOutOfFlowPositioned() && styleToUse.isFloating());
+ 
+     // We also handle <body> and <html>, whose overflow applies to the viewport.
+-    if (styleToUse.overflowX() != Overflow::Visible && !isDocElementRenderer && isRenderBlock()) {
++    if ((styleToUse.overflowX() != Overflow::Visible || styleToUse.overflowY() != Overflow::Visible) && !isDocElementRenderer && isRenderBlock()) {
+         bool boxHasOverflowClip = true;
+         if (isBody()) {
+             // Overflow on the body can propagate to the viewport under the following conditions.
+@@ -483,8 +483,6 @@
+                 boxHasOverflowClip = false;
+             }
+         }
+-        // Check for overflow clip.
+-        // It's sufficient to just check one direction, since it's illegal to have visible on only one overflow value.
+         if (boxHasOverflowClip) {
+             if (!s_hadOverflowClip && hasRenderOverflow()) {
+                 // Erase the overflow.
+@@ -536,7 +534,7 @@
+ 
+ int RenderBox::scrollWidth() const
+ {
+-    if (hasOverflowClip() && layer())
++    if (hasPotentiallyScrollableOverflow() && layer())
+         return layer()->scrollWidth();
+     // For objects with visible overflow, this matches IE.
+     // FIXME: Need to work right with writing modes.
+@@ -549,7 +547,7 @@
+ 
+ int RenderBox::scrollHeight() const
+ {
+-    if (hasOverflowClip() && layer())
++    if (hasPotentiallyScrollableOverflow() && layer())
+         return layer()->scrollHeight();
+     // For objects with visible overflow, this matches IE.
+     // FIXME: Need to work right with writing modes.
+@@ -559,12 +557,12 @@
+ 
+ int RenderBox::scrollLeft() const
+ {
+-    return hasOverflowClip() && layer() ? layer()->scrollPosition().x() : 0;
++    return hasPotentiallyScrollableOverflow() && layer() ? layer()->scrollPosition().x() : 0;
+ }
+ 
+ int RenderBox::scrollTop() const
+ {
+-    return hasOverflowClip() && layer() ? layer()->scrollPosition().y() : 0;
++    return hasPotentiallyScrollableOverflow() && layer() ? layer()->scrollPosition().y() : 0;
+ }
+ 
+ void RenderBox::resetLogicalHeightBeforeLayoutIfNeeded()
+@@ -583,7 +581,7 @@
+ 
+ void RenderBox::setScrollLeft(int newLeft, ScrollType scrollType, ScrollClamping clamping, AnimatedScroll animated)
+ {
+-    if (!hasOverflowClip() || !layer())
++    if (!hasPotentiallyScrollableOverflow() || !layer())
+         return;
+     setupWheelEventMonitor(*layer());
+     layer()->scrollToXPosition(newLeft, scrollType, clamping, animated);
+@@ -591,7 +589,7 @@
+ 
+ void RenderBox::setScrollTop(int newTop, ScrollType scrollType, ScrollClamping clamping, AnimatedScroll animated)
+ {
+-    if (!hasOverflowClip() || !layer())
++    if (!hasPotentiallyScrollableOverflow() || !layer())
+         return;
+     setupWheelEventMonitor(*layer());
+     layer()->scrollToYPosition(newTop, scrollType, clamping, animated);
+@@ -599,7 +597,7 @@
+ 
+ void RenderBox::setScrollPosition(const ScrollPosition& position, ScrollType scrollType, ScrollClamping clamping, AnimatedScroll animated)
+ {
+-    if (!hasOverflowClip() || !layer())
++    if (!hasPotentiallyScrollableOverflow() || !layer())
+         return;
+     setupWheelEventMonitor(*layer());
+     layer()->setScrollPosition(position, scrollType, clamping, animated);
+@@ -915,7 +913,7 @@
+     if (isRenderView())
+         return true;
+ 
+-    if (!hasOverflowClip())
++    if (!hasPotentiallyScrollableOverflow())
+         return false;
+ 
+     if (hasScrollableOverflowX() || hasScrollableOverflowY())
+@@ -1011,7 +1009,7 @@
+ 
+ ScrollPosition RenderBox::scrollPosition() const
+ {
+-    if (!hasOverflowClip())
++    if (!hasPotentiallyScrollableOverflow())
+         return { 0, 0 };
+ 
+     ASSERT(hasLayer());
+@@ -1875,11 +1873,18 @@
+ 
+ LayoutRect RenderBox::overflowClipRect(const LayoutPoint& location, RenderFragmentContainer* fragment, OverlayScrollbarSizeRelevancy relevancy, PaintPhase) const
+ {
+-    // FIXME: When overflow-clip (CSS3) is implemented, we'll obtain the property
+-    // here.
+     LayoutRect clipRect = borderBoxRectInFragment(fragment);
+     clipRect.setLocation(location + clipRect.location() + LayoutSize(borderLeft(), borderTop()));
+     clipRect.setSize(clipRect.size() - LayoutSize(borderLeft() + borderRight(), borderTop() + borderBottom()));
++    if (style().overflowX() == Overflow::Clip && style().overflowY() == Overflow::Visible) {
++        auto bounds = LayoutRect::infiniteRect();
++        clipRect.setY(bounds.y());
++        clipRect.setHeight(bounds.height());
++    } else if (style().overflowY() == Overflow::Clip && style().overflowX() == Overflow::Visible) {
++        auto bounds = LayoutRect::infiniteRect();
++        clipRect.setX(bounds.x());
++        clipRect.setWidth(bounds.width());
++    }
+ 
+     // Subtract out scrollbars if we have them.
+     if (layer()) {
+@@ -4568,7 +4573,7 @@
+ 
+ bool RenderBox::createsNewFormattingContext() const
+ {
+-    return isInlineBlockOrInlineTable() || isFloatingOrOutOfFlowPositioned() || hasOverflowClip() || isFlexItemIncludingDeprecated()
++    return isInlineBlockOrInlineTable() || isFloatingOrOutOfFlowPositioned() || hasPotentiallyScrollableOverflow() || isFlexItemIncludingDeprecated()
+         || isTableCell() || isTableCaption() || isFieldset() || isWritingModeRoot() || isDocumentElementRenderer() || isRenderFragmentedFlow() || isRenderFragmentContainer()
+         || isGridItem() || style().specifiesColumns() || style().columnSpan() == ColumnSpan::All || style().display() == DisplayType::FlowRoot;
+ }
+@@ -4820,7 +4825,17 @@
+ {
+     // Only propagate interior layout overflow if we don't clip it.
+     LayoutRect rect = borderBoxRect();
+-    if (!hasOverflowClip())
++    if (style().overflowX() == Overflow::Clip && style().overflowY() == Overflow::Visible) {
++        auto childOverflow = layoutOverflowRect();
++        childOverflow.setX(rect.x());
++        childOverflow.setWidth(rect.width());
++        rect.unite(childOverflow);
++    } else if (style().overflowY() == Overflow::Clip && style().overflowX() == Overflow::Visible) {
++        auto childOverflow = layoutOverflowRect();
++        childOverflow.setY(rect.y());
++        childOverflow.setHeight(rect.height());
++        rect.unite(childOverflow);
++    } else if (!hasOverflowClip())
+         rect.unite(layoutOverflowRect());
+ 
+     bool hasTransform = this->hasTransform();
+@@ -5021,7 +5036,7 @@
+ const RenderBox* RenderBox::findEnclosingScrollableContainer() const
+ {
+     for (auto& candidate : lineageOfType<RenderBox>(*this)) {
+-        if (candidate.hasOverflowClip())
++        if (candidate.hasPotentiallyScrollableOverflow())
+             return &candidate;
+     }
+     // If all parent elements are not overflow scrollable, check the body.
+--- a/Source/WebCore/rendering/RenderObject.h
++++ b/Source/WebCore/rendering/RenderObject.h
+@@ -435,6 +435,11 @@
+     bool isSelectionBorder() const;
+ 
+     bool hasOverflowClip() const { return m_bitfields.hasOverflowClip(); }
++    bool hasPotentiallyScrollableOverflow() const
++    {
++        // StyleAdjuster pairs clip and visible only with each other.
++        return hasOverflowClip() && style().overflowX() != Overflow::Clip && style().overflowX() != Overflow::Visible;
++    }
+ 
+     bool hasTransformRelatedProperty() const { return m_bitfields.hasTransformRelatedProperty(); } // Transform, perspective or transform-style: preserve-3d.
+     bool hasTransform() const { return hasTransformRelatedProperty() && style().hasTransform(); }
+--- a/Source/WebCore/rendering/style/RenderStyleConstants.cpp
++++ b/Source/WebCore/rendering/style/RenderStyleConstants.cpp
+@@ -845,6 +845,7 @@
+     case Overflow::Auto: ts << "auto"; break;
+     case Overflow::PagedX: ts << "paged-x"; break;
+     case Overflow::PagedY: ts << "paged-y"; break;
++    case Overflow::Clip: ts << "clip"; break;
+     }
+     return ts;
+ }
+--- a/Source/WebCore/rendering/style/RenderStyleConstants.h
++++ b/Source/WebCore/rendering/style/RenderStyleConstants.h
+@@ -266,6 +266,7 @@
+ enum class Overflow : uint8_t {
+     Visible,
+     Hidden,
++    Clip,
+     Scroll,
+     Auto,
+     PagedX,
+--- a/Source/WebCore/style/StyleAdjuster.cpp
++++ b/Source/WebCore/style/StyleAdjuster.cpp
+@@ -402,14 +402,19 @@
+     else
+         style.addToTextDecorationsInEffect(style.textDecoration());
+ 
+-    // If either overflow value is not visible, change to auto.
+-    if (style.overflowX() == Overflow::Visible && style.overflowY() != Overflow::Visible) {
+-        // FIXME: Once we implement pagination controls, overflow-x should default to hidden
+-        // if overflow-y is set to -webkit-paged-x or -webkit-page-y. For now, we'll let it
+-        // default to auto so we can at least scroll through the pages.
+-        style.setOverflowX(Overflow::Auto);
+-    } else if (style.overflowY() == Overflow::Visible && style.overflowX() != Overflow::Visible)
+-        style.setOverflowY(Overflow::Auto);
++    auto adjustedOverflow = [](Overflow value, Overflow otherAxis) {
++        if (otherAxis == Overflow::Visible || otherAxis == Overflow::Clip)
++            return value;
++        if (value == Overflow::Visible)
++            return Overflow::Auto;
++        if (value == Overflow::Clip)
++            return Overflow::Hidden;
++        return value;
++    };
++    auto overflowX = style.overflowX();
++    auto overflowY = style.overflowY();
++    style.setOverflowX(adjustedOverflow(overflowX, overflowY));
++    style.setOverflowY(adjustedOverflow(overflowY, overflowX));
+ 
+     // Call setStylesForPaginationMode() if a pagination mode is set for any non-root elements. If these
+     // styles are specified on a root element, then they will be incorporated in

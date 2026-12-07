@@ -1,0 +1,231 @@
+diff --git a/Source/JavaScriptCore/llint/WebAssembly.asm b/Source/JavaScriptCore/llint/WebAssembly.asm
+index 0b1153edda..222b436106 100644
+--- a/Source/JavaScriptCore/llint/WebAssembly.asm
++++ b/Source/JavaScriptCore/llint/WebAssembly.asm
+@@ -1075,28 +1075,58 @@ wasmOp(i64_popcnt, WasmI64Popcnt, macro (ctx)
+     returnq(ctx, r1)
+ end)
+ 
++# Core 2 can execute the interpreter without SSE4.1. Pass the raw bit
++# patterns through the integer ABI for the scalar rounding operations.
++if X86_64
++    macro wasmRoundScalar(ctx, loadOperand, result, slowPath, mode)
++        loadOperand(ctx, m_operand, a1)
++        prepareStateForCCall()
++        move PC, a0
++        move mode, a2
++        cCall4(slowPath)
++        restoreStateAfterCCall()
++        result(ctx, r1)
++    end
++end
++
+ wasmOp(f32_trunc, WasmF32Trunc, macro (ctx)
+-    mloadf(ctx, m_operand, ft0)
+-    truncatef ft0, ft0
+-    returnf(ctx, ft0)
++    if X86_64
++        wasmRoundScalar(ctx, mloadi, returni, _slow_path_wasm_round_f32, 3)
++    else
++        mloadf(ctx, m_operand, ft0)
++        truncatef ft0, ft0
++        returnf(ctx, ft0)
++    end
+ end)
+ 
+ wasmOp(f32_nearest, WasmF32Nearest, macro (ctx)
+-    mloadf(ctx, m_operand, ft0)
+-    roundf ft0, ft0
+-    returnf(ctx, ft0)
++    if X86_64
++        wasmRoundScalar(ctx, mloadi, returni, _slow_path_wasm_round_f32, 0)
++    else
++        mloadf(ctx, m_operand, ft0)
++        roundf ft0, ft0
++        returnf(ctx, ft0)
++    end
+ end)
+ 
+ wasmOp(f64_trunc, WasmF64Trunc, macro (ctx)
+-    mloadd(ctx, m_operand, ft0)
+-    truncated ft0, ft0
+-    returnd(ctx, ft0)
++    if X86_64
++        wasmRoundScalar(ctx, mloadq, returnq, _slow_path_wasm_round_f64, 3)
++    else
++        mloadd(ctx, m_operand, ft0)
++        truncated ft0, ft0
++        returnd(ctx, ft0)
++    end
+ end)
+ 
+ wasmOp(f64_nearest, WasmF64Nearest, macro (ctx)
+-    mloadd(ctx, m_operand, ft0)
+-    roundd ft0, ft0
+-    returnd(ctx, ft0)
++    if X86_64
++        wasmRoundScalar(ctx, mloadq, returnq, _slow_path_wasm_round_f64, 0)
++    else
++        mloadd(ctx, m_operand, ft0)
++        roundd ft0, ft0
++        returnd(ctx, ft0)
++    end
+ end)
+ 
+ wasmOp(i32_trunc_s_f32, WasmI32TruncSF32, macro (ctx)
+@@ -1784,15 +1814,23 @@ wasmOp(f32_neg, WasmF32Neg, macro(ctx)
+ end)
+ 
+ wasmOp(f32_ceil, WasmF32Ceil, macro(ctx)
+-    mloadf(ctx, m_operand, ft0)
+-    ceilf ft0, ft1
+-    returnf(ctx, ft1)
++    if X86_64
++        wasmRoundScalar(ctx, mloadi, returni, _slow_path_wasm_round_f32, 2)
++    else
++        mloadf(ctx, m_operand, ft0)
++        ceilf ft0, ft1
++        returnf(ctx, ft1)
++    end
+ end)
+ 
+ wasmOp(f32_floor, WasmF32Floor, macro(ctx)
+-    mloadf(ctx, m_operand, ft0)
+-    floorf ft0, ft1
+-    returnf(ctx, ft1)
++    if X86_64
++        wasmRoundScalar(ctx, mloadi, returni, _slow_path_wasm_round_f32, 1)
++    else
++        mloadf(ctx, m_operand, ft0)
++        floorf ft0, ft1
++        returnf(ctx, ft1)
++    end
+ end)
+ 
+ wasmOp(f32_sqrt, WasmF32Sqrt, macro(ctx)
+@@ -1884,15 +1922,23 @@ wasmOp(f64_neg, WasmF64Neg, macro(ctx)
+ end)
+ 
+ wasmOp(f64_ceil, WasmF64Ceil, macro(ctx)
+-    mloadd(ctx, m_operand, ft0)
+-    ceild ft0, ft1
+-    returnd(ctx, ft1)
++    if X86_64
++        wasmRoundScalar(ctx, mloadq, returnq, _slow_path_wasm_round_f64, 2)
++    else
++        mloadd(ctx, m_operand, ft0)
++        ceild ft0, ft1
++        returnd(ctx, ft1)
++    end
+ end)
+ 
+ wasmOp(f64_floor, WasmF64Floor, macro(ctx)
+-    mloadd(ctx, m_operand, ft0)
+-    floord ft0, ft1
+-    returnd(ctx, ft1)
++    if X86_64
++        wasmRoundScalar(ctx, mloadq, returnq, _slow_path_wasm_round_f64, 1)
++    else
++        mloadd(ctx, m_operand, ft0)
++        floord ft0, ft1
++        returnd(ctx, ft1)
++    end
+ end)
+ 
+ wasmOp(f64_sqrt, WasmF64Sqrt, macro(ctx)
+diff --git a/Source/JavaScriptCore/runtime/Options.cpp b/Source/JavaScriptCore/runtime/Options.cpp
+index 796a836668..66510685cd 100644
+--- a/Source/JavaScriptCore/runtime/Options.cpp
++++ b/Source/JavaScriptCore/runtime/Options.cpp
+@@ -30,6 +30,9 @@
+ #include "CPU.h"
+ #include "LLIntCommon.h"
+ #include "MinimumReservedZoneSize.h"
++#if CPU(X86_64) && ENABLE(WEBASSEMBLY)
++#include "MacroAssembler.h"
++#endif
+ #include <algorithm>
+ #include <limits>
+ #include <mutex>
+@@ -377,6 +380,14 @@ static void correctOptions()
+ 
+ static void recomputeDependentOptions()
+ {
++#if CPU(X86_64) && ENABLE(WEBASSEMBLY)
++    // Both Wasm JIT tiers can emit SSE4.1 scalar rounding instructions.
++    if (!MacroAssembler::supportsFloatingPointRounding()) {
++        Options::useWasmLLInt() = true;
++        Options::useBBQJIT() = false;
++        Options::useOMGJIT() = false;
++    }
++#endif
+ #if !defined(NDEBUG)
+     Options::validateDFGExceptionHandling() = true;
+ #endif
+diff --git a/Source/JavaScriptCore/wasm/WasmSlowPaths.cpp b/Source/JavaScriptCore/wasm/WasmSlowPaths.cpp
+index c5cba0a8a4..f477084010 100644
+--- a/Source/JavaScriptCore/wasm/WasmSlowPaths.cpp
++++ b/Source/JavaScriptCore/wasm/WasmSlowPaths.cpp
+@@ -40,6 +40,7 @@
+ #include "WasmOperations.h"
+ #include "WasmSignatureInlines.h"
+ #include "WasmWorklist.h"
++#include <cmath>
+ 
+ namespace JSC { namespace LLInt {
+ 
+@@ -446,6 +447,41 @@ extern "C" SlowPathReturnType slow_path_wasm_throw_exception(CallFrame* callFram
+     WASM_RETURN_TWO(operationWasmToJSException(callFrame, exceptionType, instance), nullptr);
+ }
+ 
++template<typename Float>
++static Float roundWasmScalar(Float value, unsigned mode)
++{
++    switch (mode) {
++    case 0: {
++        // Use the even integer at an exact midpoint, with signed zero.
++        const auto magnitude = std::fabs(value);
++        const auto lower = std::floor(magnitude);
++        const auto remainder = magnitude - lower;
++        const bool roundUp = remainder > Float(0.5)
++            || (remainder == Float(0.5) && std::fmod(lower, Float(2)) != 0);
++        return std::copysign(lower + (roundUp ? Float(1) : Float(0)), value);
++    }
++    case 1:
++        return std::floor(value);
++    case 2:
++        return std::ceil(value);
++    case 3:
++        return std::trunc(value);
++    }
++    RELEASE_ASSERT_NOT_REACHED();
++}
++
++extern "C" SlowPathReturnType slow_path_wasm_round_f32(const Instruction* pc, uint32_t bits, unsigned mode)
++{
++    auto result = bitwise_cast<uint32_t>(roundWasmScalar(bitwise_cast<float>(bits), mode));
++    WASM_RETURN_TWO(pc, bitwise_cast<void*>(static_cast<uint64_t>(result)));
++}
++
++extern "C" SlowPathReturnType slow_path_wasm_round_f64(const Instruction* pc, uint64_t bits, unsigned mode)
++{
++    auto result = bitwise_cast<uint64_t>(roundWasmScalar(bitwise_cast<double>(bits), mode));
++    WASM_RETURN_TWO(pc, bitwise_cast<void*>(result));
++}
++
+ extern "C" SlowPathReturnType slow_path_wasm_popcount(const Instruction* pc, uint32_t x)
+ {
+     void* result = bitwise_cast<void*>(static_cast<uint64_t>(__builtin_popcount(x)));
+diff --git a/Source/JavaScriptCore/wasm/WasmSlowPaths.h b/Source/JavaScriptCore/wasm/WasmSlowPaths.h
+index 5540a0753f..56df81512a 100644
+--- a/Source/JavaScriptCore/wasm/WasmSlowPaths.h
++++ b/Source/JavaScriptCore/wasm/WasmSlowPaths.h
+@@ -71,6 +71,8 @@ WASM_SLOW_PATH_HIDDEN_DECL(set_global_ref);
+ WASM_SLOW_PATH_HIDDEN_DECL(set_global_ref_portable_binding);
+ 
+ extern "C" SlowPathReturnType slow_path_wasm_throw_exception(CallFrame*, const Instruction*, Wasm::Instance* instance, Wasm::ExceptionType) WTF_INTERNAL;
++extern "C" SlowPathReturnType slow_path_wasm_round_f32(const Instruction*, uint32_t, unsigned) WTF_INTERNAL;
++extern "C" SlowPathReturnType slow_path_wasm_round_f64(const Instruction*, uint64_t, unsigned) WTF_INTERNAL;
+ extern "C" SlowPathReturnType slow_path_wasm_popcount(const Instruction* pc, uint32_t) WTF_INTERNAL;
+ extern "C" SlowPathReturnType slow_path_wasm_popcountll(const Instruction* pc, uint64_t) WTF_INTERNAL;
+ 

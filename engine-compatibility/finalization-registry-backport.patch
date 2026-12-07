@@ -1,0 +1,2050 @@
+diff --git a/Source/JavaScriptCore/API/JSAPIGlobalObject.cpp b/Source/JavaScriptCore/API/JSAPIGlobalObject.cpp
+index d75c58d..9b4f338 100644
+--- a/Source/JavaScriptCore/API/JSAPIGlobalObject.cpp
++++ b/Source/JavaScriptCore/API/JSAPIGlobalObject.cpp
+@@ -44,11 +44,17 @@ const GlobalObjectMethodTable JSAPIGlobalObject::s_globalObjectMethodTable = {
+     nullptr, // moduleLoaderCreateImportMetaProperties
+     nullptr, // moduleLoaderEvaluate
+     nullptr, // promiseRejectionTracker
++    &reportUncaughtExceptionAtEventLoop,
+     nullptr, // defaultLanguage
+     nullptr, // compileStreaming
+     nullptr, // instantiateStreaming
+ };
+ 
++void JSAPIGlobalObject::reportUncaughtExceptionAtEventLoop(JSGlobalObject* globalObject, Exception* exception)
++{
++    Base::reportUncaughtExceptionAtEventLoop(globalObject, exception);
++}
++
+ }
+ 
+ #endif
+diff --git a/Source/JavaScriptCore/API/JSAPIGlobalObject.h b/Source/JavaScriptCore/API/JSAPIGlobalObject.h
+index 7397c6b..8167c5c 100644
+--- a/Source/JavaScriptCore/API/JSAPIGlobalObject.h
++++ b/Source/JavaScriptCore/API/JSAPIGlobalObject.h
+@@ -59,6 +59,8 @@ public:
+         return result;
+     }
+ 
++    static void reportUncaughtExceptionAtEventLoop(JSGlobalObject*, Exception*);
++
+     static JSInternalPromise* moduleLoaderImportModule(JSGlobalObject*, JSModuleLoader*, JSString* moduleNameValue, JSValue parameters, const SourceOrigin&);
+     static Identifier moduleLoaderResolve(JSGlobalObject*, JSModuleLoader*, JSValue keyValue, JSValue referrerValue, JSValue);
+     static JSInternalPromise* moduleLoaderFetch(JSGlobalObject*, JSModuleLoader*, JSValue, JSValue, JSValue);
+diff --git a/Source/JavaScriptCore/API/JSAPIGlobalObject.mm b/Source/JavaScriptCore/API/JSAPIGlobalObject.mm
+index ebbe35d..64d7c2d 100644
+--- a/Source/JavaScriptCore/API/JSAPIGlobalObject.mm
++++ b/Source/JavaScriptCore/API/JSAPIGlobalObject.mm
+@@ -62,13 +62,20 @@ const GlobalObjectMethodTable JSAPIGlobalObject::s_globalObjectMethodTable = {
+     &moduleLoaderResolve, // moduleLoaderResolve
+     &moduleLoaderFetch, // moduleLoaderFetch
+     &moduleLoaderCreateImportMetaProperties, // moduleLoaderCreateImportMetaProperties
+-    moduleLoaderEvaluate, // moduleLoaderEvaluate
++    &moduleLoaderEvaluate, // moduleLoaderEvaluate
+     nullptr, // promiseRejectionTracker
++    &reportUncaughtExceptionAtEventLoop,
+     nullptr, // defaultLanguage
+     nullptr, // compileStreaming
+     nullptr, // instantiateStreaming
+ };
+ 
++void JSAPIGlobalObject::reportUncaughtExceptionAtEventLoop(JSGlobalObject* globalObject, Exception* exception)
++{
++    JSContext *context = [JSContext contextWithJSGlobalContextRef:toGlobalRef(globalObject)];
++    [context notifyException:toRef(globalObject->vm(), exception->value())];
++}
++
+ static Expected<URL, String> computeValidImportSpecifier(const URL& base, const String& specifier)
+ {
+     URL absoluteURL(URL(), specifier);
+diff --git a/Source/JavaScriptCore/CMakeLists.txt b/Source/JavaScriptCore/CMakeLists.txt
+index 6498b5b..0547686 100644
+--- a/Source/JavaScriptCore/CMakeLists.txt
++++ b/Source/JavaScriptCore/CMakeLists.txt
+@@ -826,6 +826,7 @@ set(JavaScriptCore_PRIVATE_FRAMEWORK_HEADERS
+     runtime/DataView.h
+     runtime/DateInstance.h
+     runtime/DateInstanceCache.h
++    runtime/DeferredWorkTimer.h
+     runtime/DefinePropertyAttributes.h
+     runtime/DeletePropertySlot.h
+     runtime/DirectArgumentsOffset.h
+@@ -964,7 +965,6 @@ set(JavaScriptCore_PRIVATE_FRAMEWORK_HEADERS
+     runtime/ParseInt.h
+     runtime/PrivateName.h
+     runtime/ProgramExecutable.h
+-    runtime/PromiseTimer.h
+     runtime/PropertyDescriptor.h
+     runtime/PropertyMapHashTable.h
+     runtime/PropertyName.h
+diff --git a/Source/JavaScriptCore/JavaScriptCore.xcodeproj/project.pbxproj b/Source/JavaScriptCore/JavaScriptCore.xcodeproj/project.pbxproj
+index 3cee18a..c3ecc2a 100644
+--- a/Source/JavaScriptCore/JavaScriptCore.xcodeproj/project.pbxproj
++++ b/Source/JavaScriptCore/JavaScriptCore.xcodeproj/project.pbxproj
+@@ -929,16 +929,19 @@
+ 		530FDE7521FAB00600059D65 /* testIncludes.m in Sources */ = {isa = PBXBuildFile; fileRef = 530FDE7321FAAFC600059D65 /* testIncludes.m */; };
+ 		5311BD4B1EA581E500525281 /* WasmOMGPlan.h in Headers */ = {isa = PBXBuildFile; fileRef = 5311BD491EA581E500525281 /* WasmOMGPlan.h */; };
+ 		531374BD1D5CE67600AF7A0B /* WasmPlan.h in Headers */ = {isa = PBXBuildFile; fileRef = 531374BC1D5CE67600AF7A0B /* WasmPlan.h */; };
+-		5318045C22EAAC4B004A7342 /* B3ExtractValue.h in Headers */ = {isa = PBXBuildFile; fileRef = 5318045B22EAAC4B004A7342 /* B3ExtractValue.h */; };
+-		5333BBDB2110F7D2007618EC /* DFGSpeculativeJIT32_64.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 86880F1B14328BB900B08D42 /* DFGSpeculativeJIT32_64.cpp */; };
++                5318045C22EAAC4B004A7342 /* B3ExtractValue.h in Headers */ = {isa = PBXBuildFile; fileRef = 5318045B22EAAC4B004A7342 /* B3ExtractValue.h */; };
++                531EE7BA22DE6BBB0030DA81 /* FinalizationRegistryPrototype.h in Headers */ = {isa = PBXBuildFile; fileRef = 531EE7B922DE6BBB0030DA81 /* FinalizationRegistryPrototype.h */; };
++                5333BBDB2110F7D2007618EC /* DFGSpeculativeJIT32_64.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 86880F1B14328BB900B08D42 /* DFGSpeculativeJIT32_64.cpp */; };
+ 		5333BBDC2110F7D9007618EC /* DFGSpeculativeJIT.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 86EC9DC21328DF82002B2AD7 /* DFGSpeculativeJIT.cpp */; };
+ 		5333BBDD2110F7E1007618EC /* DFGSpeculativeJIT64.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 86880F4C14353B2100B08D42 /* DFGSpeculativeJIT64.cpp */; };
+-		5338E2A72396EFFB00C61BAD /* CheckpointOSRExitSideState.h in Headers */ = {isa = PBXBuildFile; fileRef = 5338E2A62396EFEC00C61BAD /* CheckpointOSRExitSideState.h */; settings = {ATTRIBUTES = (Private, ); }; };
++                5338E2A72396EFFB00C61BAD /* CheckpointOSRExitSideState.h in Headers */ = {isa = PBXBuildFile; fileRef = 5338E2A62396EFEC00C61BAD /* CheckpointOSRExitSideState.h */; settings = {ATTRIBUTES = (Private, ); }; };
+ 		5338EBA323AB04B800382662 /* FTLSelectPredictability.h in Headers */ = {isa = PBXBuildFile; fileRef = 5338EBA223AB04A300382662 /* FTLSelectPredictability.h */; };
+-		5341FC721DAC343C00E7E4D7 /* B3WasmBoundsCheckValue.h in Headers */ = {isa = PBXBuildFile; fileRef = 5341FC711DAC343C00E7E4D7 /* B3WasmBoundsCheckValue.h */; };
++                533D074422C2D797004D2FE2 /* FinalizationRegistryConstructor.h in Headers */ = {isa = PBXBuildFile; fileRef = 533D074322C2D797004D2FE2 /* FinalizationRegistryConstructor.h */; };
++		533D074722C2D9D2004D2FE2 /* JSFinalizationRegistry.h in Headers */ = {isa = PBXBuildFile; fileRef = 533D074622C2D9D1004D2FE2 /* JSFinalizationRegistry.h */; };
++                5341FC721DAC343C00E7E4D7 /* B3WasmBoundsCheckValue.h in Headers */ = {isa = PBXBuildFile; fileRef = 5341FC711DAC343C00E7E4D7 /* B3WasmBoundsCheckValue.h */; };
+ 		534638711E70CF3D00F12AC1 /* JSRunLoopTimer.h in Headers */ = {isa = PBXBuildFile; fileRef = 534638701E70CF3D00F12AC1 /* JSRunLoopTimer.h */; settings = {ATTRIBUTES = (Private, ); }; };
+-		534638751E70DDEC00F12AC1 /* PromiseTimer.h in Headers */ = {isa = PBXBuildFile; fileRef = 534638741E70DDEC00F12AC1 /* PromiseTimer.h */; settings = {ATTRIBUTES = (Private, ); }; };
+-		53486BB71C1795C300F6F3AF /* JSTypedArray.h in Headers */ = {isa = PBXBuildFile; fileRef = 53486BB61C1795C300F6F3AF /* JSTypedArray.h */; settings = {ATTRIBUTES = (Public, ); }; };
++                534638751E70DDEC00F12AC1 /* DeferredWorkTimer.h in Headers */ = {isa = PBXBuildFile; fileRef = 534638741E70DDEC00F12AC1 /* DeferredWorkTimer.h */; settings = {ATTRIBUTES = (Private, ); }; };
++                53486BB71C1795C300F6F3AF /* JSTypedArray.h in Headers */ = {isa = PBXBuildFile; fileRef = 53486BB61C1795C300F6F3AF /* JSTypedArray.h */; settings = {ATTRIBUTES = (Public, ); }; };
+ 		534902851C7276B70012BCB8 /* TypedArrayCTest.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 534902821C7242C80012BCB8 /* TypedArrayCTest.cpp */; };
+ 		534C457C1BC72411007476A7 /* JSTypedArrayViewConstructor.h in Headers */ = {isa = PBXBuildFile; fileRef = 534C457B1BC72411007476A7 /* JSTypedArrayViewConstructor.h */; };
+ 		534E034E1E4D4B1600213F64 /* AccessCase.h in Headers */ = {isa = PBXBuildFile; fileRef = 534E034D1E4D4B1600213F64 /* AccessCase.h */; };
+@@ -3591,6 +3594,7 @@
+ 		52D1308F221CE03A009C836C /* foo.js */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.javascript; path = foo.js; sourceTree = "<group>"; };
+ 		52F6C35B1E71EB080081F4CC /* WebAssemblyWrapperFunction.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = WebAssemblyWrapperFunction.cpp; path = js/WebAssemblyWrapperFunction.cpp; sourceTree = "<group>"; };
+ 		52F6C35C1E71EB080081F4CC /* WebAssemblyWrapperFunction.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = WebAssemblyWrapperFunction.h; path = js/WebAssemblyWrapperFunction.h; sourceTree = "<group>"; };
++		5300740C22DD6F6600B9ACB3 /* JSFinalizationRegistry.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = JSFinalizationRegistry.cpp; sourceTree = "<group>"; };
+ 		530A63401FA3E31C0026A545 /* SourcesCocoa.txt */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; path = SourcesCocoa.txt; sourceTree = "<group>"; };
+ 		530A63411FA3E31D0026A545 /* Sources.txt */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; path = Sources.txt; sourceTree = "<group>"; };
+ 		530A66AD1FA3E7770026A545 /* UnifiedSource144.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = UnifiedSource144.cpp; path = "DerivedSources/JavaScriptCore/unified-sources/UnifiedSource144.cpp"; sourceTree = BUILT_PRODUCTS_DIR; };
+@@ -3616,17 +3620,22 @@
+ 		5318045B22EAAC4B004A7342 /* B3ExtractValue.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = B3ExtractValue.h; path = b3/B3ExtractValue.h; sourceTree = "<group>"; };
+ 		5318045D22EAAF0F004A7342 /* B3ExtractValue.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = B3ExtractValue.cpp; path = b3/B3ExtractValue.cpp; sourceTree = "<group>"; };
+ 		531D4E191F59CDD200EC836C /* testapi.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = testapi.cpp; path = API/tests/testapi.cpp; sourceTree = "<group>"; };
++		531EE7B922DE6BBB0030DA81 /* FinalizationRegistryPrototype.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = FinalizationRegistryPrototype.h; sourceTree = "<group>"; };
++		531EE7BC22DE6EC60030DA81 /* FinalizationRegistryPrototype.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = FinalizationRegistryPrototype.cpp; sourceTree = "<group>"; };
+ 		532631B3218777A5007B8191 /* JavaScriptCore.modulemap */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = "sourcecode.module-map"; path = JavaScriptCore.modulemap; sourceTree = "<group>"; };
+ 		5338E2A62396EFEC00C61BAD /* CheckpointOSRExitSideState.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CheckpointOSRExitSideState.h; sourceTree = "<group>"; };
+ 		5338EBA223AB04A300382662 /* FTLSelectPredictability.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = FTLSelectPredictability.h; path = ftl/FTLSelectPredictability.h; sourceTree = "<group>"; };
+ 		533B15DE1DC7F463004D500A /* WasmOps.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = WasmOps.h; sourceTree = "<group>"; };
++		533D074322C2D797004D2FE2 /* FinalizationRegistryConstructor.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = FinalizationRegistryConstructor.h; sourceTree = "<group>"; };
++		533D074522C2D87F004D2FE2 /* FinalizationRegistryConstructor.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = FinalizationRegistryConstructor.cpp; sourceTree = "<group>"; };
++		533D074622C2D9D1004D2FE2 /* JSFinalizationRegistry.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = JSFinalizationRegistry.h; sourceTree = "<group>"; };
+ 		5341FC6F1DAC33E500E7E4D7 /* B3WasmBoundsCheckValue.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = B3WasmBoundsCheckValue.cpp; path = b3/B3WasmBoundsCheckValue.cpp; sourceTree = "<group>"; };
+ 		5341FC711DAC343C00E7E4D7 /* B3WasmBoundsCheckValue.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = B3WasmBoundsCheckValue.h; path = b3/B3WasmBoundsCheckValue.h; sourceTree = "<group>"; };
+ 		534638701E70CF3D00F12AC1 /* JSRunLoopTimer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = JSRunLoopTimer.h; sourceTree = "<group>"; };
+ 		534638721E70D01500F12AC1 /* JSRunLoopTimer.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = JSRunLoopTimer.cpp; sourceTree = "<group>"; };
+-		534638741E70DDEC00F12AC1 /* PromiseTimer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = PromiseTimer.h; sourceTree = "<group>"; };
+-		534638761E71E06E00F12AC1 /* PromiseTimer.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = PromiseTimer.cpp; sourceTree = "<group>"; };
+-		53486BB61C1795C300F6F3AF /* JSTypedArray.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = JSTypedArray.h; sourceTree = "<group>"; };
++                534638741E70DDEC00F12AC1 /* DeferredWorkTimer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = DeferredWorkTimer.h; sourceTree = "<group>"; };
++		534638761E71E06E00F12AC1 /* DeferredWorkTimer.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = DeferredWorkTimer.cpp; sourceTree = "<group>"; };
++                53486BB61C1795C300F6F3AF /* JSTypedArray.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = JSTypedArray.h; sourceTree = "<group>"; };
+ 		53486BBA1C18E84500F6F3AF /* JSTypedArray.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = JSTypedArray.cpp; sourceTree = "<group>"; };
+ 		534902821C7242C80012BCB8 /* TypedArrayCTest.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = TypedArrayCTest.cpp; path = API/tests/TypedArrayCTest.cpp; sourceTree = "<group>"; };
+ 		534902831C7242C80012BCB8 /* TypedArrayCTest.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = TypedArrayCTest.h; path = API/tests/TypedArrayCTest.h; sourceTree = "<group>"; };
+@@ -7125,6 +7134,8 @@
+ 				14A1563010966365006FA260 /* DateInstanceCache.h */,
+ 				BCD203470E17135E002C7E82 /* DatePrototype.cpp */,
+ 				BCD203480E17135E002C7E82 /* DatePrototype.h */,
++				534638761E71E06E00F12AC1 /* DeferredWorkTimer.cpp */,
++				534638741E70DDEC00F12AC1 /* DeferredWorkTimer.h */,
+ 				169948EDE68D4054B01EF797 /* DefinePropertyAttributes.h */,
+ 				734B655423F4A33100A069D1 /* DeletePropertySlot.h */,
+ 				0FE0500F1AA9091100D33B33 /* DirectArguments.cpp */,
+@@ -7175,11 +7186,17 @@
+ 				147341E91DC2CF2500AA29BA /* ExecutableBase.cpp */,
+ 				147341CB1DC02D7200AA29BA /* ExecutableBase.h */,
+ 				E35A0B9C220AD87A00AC4474 /* ExecutableBaseInlines.h */,
+-				CECFAD332372DAA700291599 /* FileBasedFuzzerAgent.cpp */,
++                                CECFAD332372DAA700291599 /* FileBasedFuzzerAgent.cpp */,
+ 				CECFAD322372DAA700291599 /* FileBasedFuzzerAgent.h */,
+ 				CE20BD04237D3AD40046E520 /* FileBasedFuzzerAgentBase.cpp */,
+ 				CE20BD03237D3AD40046E520 /* FileBasedFuzzerAgentBase.h */,
++                                533D074522C2D87F004D2FE2 /* FinalizationRegistryConstructor.cpp */,
++				533D074322C2D797004D2FE2 /* FinalizationRegistryConstructor.h */,
++				531EE7BC22DE6EC60030DA81 /* FinalizationRegistryPrototype.cpp */,
++				531EE7B922DE6BBB0030DA81 /* FinalizationRegistryPrototype.h */,
+ 				A7A8AF2917ADB5F3005AB174 /* Float32Array.h */,
++				A7A8AF2917ADB5F3005AB174 /* Float32Array.h */,
++				A7A8AF2A17ADB5F3005AB174 /* Float64Array.h */,
+ 				A7A8AF2A17ADB5F3005AB174 /* Float64Array.h */,
+ 				BC2680C00E16D4E900A06E92 /* FunctionConstructor.cpp */,
+ 				BC2680C10E16D4E900A06E92 /* FunctionConstructor.h */,
+@@ -7336,7 +7353,13 @@
+ 				0F7DF1391E29710E0095951B /* JSDestructibleObjectHeapCellType.cpp */,
+ 				0F7DF13A1E29710E0095951B /* JSDestructibleObjectHeapCellType.h */,
+ 				A7B4ACAE1484C9CE00B38A36 /* JSExportMacros.h */,
+-				0F2B66C117B6B5AB00A7AE3F /* JSFloat32Array.h */,
++                                5300740C22DD6F6600B9ACB3 /* JSFinalizationRegistry.cpp */,
++                                533D074622C2D9D1004D2FE2 /* JSFinalizationRegistry.h */,
++                                798937761DCAB57300F8D4FB /* JSFixedArray.cpp */,
++				798937761DCAB57300F8D4FB /* JSFixedArray.cpp */,
++				798937771DCAB57300F8D4FB /* JSFixedArray.h */,
++				798937771DCAB57300F8D4FB /* JSFixedArray.h */,
++                                0F2B66C117B6B5AB00A7AE3F /* JSFloat32Array.h */,
+ 				0F2B66C217B6B5AB00A7AE3F /* JSFloat64Array.h */,
+ 				F692A85E0255597D01FF60F7 /* JSFunction.cpp */,
+ 				F692A85F0255597D01FF60F7 /* JSFunction.h */,
+@@ -7535,9 +7558,7 @@
+ 				868916A9155F285400CB2B9A /* PrivateName.h */,
+ 				147341DF1DC2CE9600AA29BA /* ProgramExecutable.cpp */,
+ 				147341D31DC02E6D00AA29BA /* ProgramExecutable.h */,
+-				534638761E71E06E00F12AC1 /* PromiseTimer.cpp */,
+-				534638741E70DDEC00F12AC1 /* PromiseTimer.h */,
+-				A7FB60A3103F7DC20017A286 /* PropertyDescriptor.cpp */,
++                                A7FB60A3103F7DC20017A286 /* PropertyDescriptor.cpp */,
+ 				A7FB604B103F5EAB0017A286 /* PropertyDescriptor.h */,
+ 				BC95437C0EBA70FD0072B6D3 /* PropertyMapHashTable.h */,
+ 				86158AB2155C8B3F00B45C9C /* PropertyName.h */,
+@@ -9270,6 +9291,7 @@
+ 				0F136D4D174AD69E0075B354 /* DeferGC.h in Headers */,
+ 				0FC712DF17CD877C008CC93C /* DeferredCompilationCallback.h in Headers */,
+ 				FE5068651AE246390009DAB7 /* DeferredSourceDump.h in Headers */,
++				534638751E70DDEC00F12AC1 /* DeferredWorkTimer.h in Headers */,
+ 				473DA4A4764C45FE871B0485 /* DefinePropertyAttributes.h in Headers */,
+ 				0FBB73BB1DEF8645002C009E /* DeleteAllCodeEffort.h in Headers */,
+ 				7311FA32240DB1D3003D48DB /* DeleteByIdVariant.h in Headers */,
+@@ -9509,6 +9531,8 @@
+ 				0FEC3C571F33A45300F59B6C /* FastMallocAlignedMemoryAllocator.h in Headers */,
+ 				CECFAD372372DAD400291599 /* FileBasedFuzzerAgent.h in Headers */,
+ 				CE20BD05237D3E230046E520 /* FileBasedFuzzerAgentBase.h in Headers */,
++				533D074422C2D797004D2FE2 /* FinalizationRegistryConstructor.h in Headers */,
++				531EE7BA22DE6BBB0030DA81 /* FinalizationRegistryPrototype.h in Headers */,
+ 				A7A8AF3817ADB5F3005AB174 /* Float32Array.h in Headers */,
+ 				A7A8AF3917ADB5F3005AB174 /* Float64Array.h in Headers */,
+ 				0F24E54317EA9F5900ABB217 /* FPRInfo.h in Headers */,
+@@ -9838,7 +9862,8 @@
+ 				FE384EE61ADDB7AD0055DE2C /* JSDollarVM.h in Headers */,
+ 				86E3C614167BABD7006D760A /* JSExport.h in Headers */,
+ 				A7B4ACAF1484C9CE00B38A36 /* JSExportMacros.h in Headers */,
+-				0F2B66EF17B6B5AB00A7AE3F /* JSFloat32Array.h in Headers */,
++                                533D074722C2D9D2004D2FE2 /* JSFinalizationRegistry.h in Headers */,
++                                0F2B66EF17B6B5AB00A7AE3F /* JSFloat32Array.h in Headers */,
+ 				0F2B66F017B6B5AB00A7AE3F /* JSFloat64Array.h in Headers */,
+ 				BC18C41F0E16F5CD00B34460 /* JSFunction.h in Headers */,
+ 				A72028BA1797603D0098028C /* JSFunctionInlines.h in Headers */,
+@@ -10128,8 +10153,7 @@
+ 				DC605B601CE26EA700593718 /* ProfilerUID.h in Headers */,
+ 				14AD91101DCA92940014F9FE /* ProgramCodeBlock.h in Headers */,
+ 				147341D41DC02E6D00AA29BA /* ProgramExecutable.h in Headers */,
+-				534638751E70DDEC00F12AC1 /* PromiseTimer.h in Headers */,
+-				0FD3E40E1B618B6600C80E1E /* PropertyCondition.h in Headers */,
++                                0FD3E40E1B618B6600C80E1E /* PropertyCondition.h in Headers */,
+ 				A7FB61001040C38B0017A286 /* PropertyDescriptor.h in Headers */,
+ 				BC95437D0EBA70FD0072B6D3 /* PropertyMapHashTable.h in Headers */,
+ 				86158AB3155C8B4000B45C9C /* PropertyName.h in Headers */,
+diff --git a/Source/JavaScriptCore/Sources.txt b/Source/JavaScriptCore/Sources.txt
+index 2e95fb5..bb07d97 100644
+--- a/Source/JavaScriptCore/Sources.txt
++++ b/Source/JavaScriptCore/Sources.txt
+@@ -783,6 +783,8 @@ runtime/ExceptionScope.cpp
+ runtime/ExecutableBase.cpp
+ runtime/FileBasedFuzzerAgent.cpp
+ runtime/FileBasedFuzzerAgentBase.cpp
++runtime/FinalizationRegistryConstructor.cpp
++runtime/FinalizationRegistryPrototype.cpp
+ runtime/FunctionConstructor.cpp
+ runtime/FunctionExecutable.cpp
+ runtime/FunctionExecutableDump.cpp
+@@ -847,6 +849,7 @@ runtime/JSDataView.cpp
+ runtime/JSDataViewPrototype.cpp
+ runtime/JSDateMath.cpp
+ runtime/JSDestructibleObjectHeapCellType.cpp
++runtime/JSFinalizationRegistry.cpp
+ runtime/JSFunction.cpp
+ runtime/JSGenerator.cpp
+ runtime/JSGeneratorFunction.cpp
+@@ -929,7 +932,7 @@ runtime/Operations.cpp
+ runtime/Options.cpp
+ runtime/PredictionFileCreatingFuzzerAgent.cpp
+ runtime/ProgramExecutable.cpp
+-runtime/PromiseTimer.cpp
++runtime/DeferredWorkTimer.cpp
+ runtime/PropertyDescriptor.cpp
+ runtime/PropertySlot.cpp
+ runtime/PropertyTable.cpp
+diff --git a/Source/JavaScriptCore/heap/Heap.cpp b/Source/JavaScriptCore/heap/Heap.cpp
+index 3d75fcf..34a59ff 100644
+--- a/Source/JavaScriptCore/heap/Heap.cpp
++++ b/Source/JavaScriptCore/heap/Heap.cpp
+@@ -47,6 +47,7 @@
+ #include "IsoCellSetInlines.h"
+ #include "JITStubRoutineSet.h"
+ #include "JITWorklist.h"
++#include "JSFinalizationRegistry.h"
+ #include "JSVirtualMachineInternal.h"
+ #include "JSWeakMap.h"
+ #include "JSWeakObjectRef.h"
+@@ -613,6 +614,8 @@ void Heap::finalizeUnconditionalFinalizers()
+         finalizeMarkedUnconditionalFinalizers<ErrorInstance>(*vm().m_errorInstanceSpace);
+     if (vm().m_aggregateErrorSpace)
+         finalizeMarkedUnconditionalFinalizers<ErrorInstance>(*vm().m_aggregateErrorSpace);
++    if (vm().m_finalizationRegistrySpace)
++        finalizeMarkedUnconditionalFinalizers<JSFinalizationRegistry>(*vm().m_finalizationRegistrySpace);
+ 
+ #if ENABLE(WEBASSEMBLY)
+     if (vm().m_webAssemblyCodeBlockSpace)
+diff --git a/Source/JavaScriptCore/jsc.cpp b/Source/JavaScriptCore/jsc.cpp
+index f63fd70..3670552 100644
+--- a/Source/JavaScriptCore/jsc.cpp
++++ b/Source/JavaScriptCore/jsc.cpp
+@@ -31,6 +31,7 @@
+ #include "CompilerTimingScope.h"
+ #include "Completion.h"
+ #include "ConfigFile.h"
++#include "DeferredWorkTimer.h"
+ #include "Disassembler.h"
+ #include "Exception.h"
+ #include "ExceptionHelpers.h"
+@@ -41,6 +42,7 @@
+ #include "JSArray.h"
+ #include "JSArrayBuffer.h"
+ #include "JSBigInt.h"
++#include "JSFinalizationRegistry.h"
+ #include "JSFunction.h"
+ #include "JSInternalPromise.h"
+ #include "JSLock.h"
+@@ -56,7 +58,6 @@
+ #include "ObjectConstructor.h"
+ #include "ParserError.h"
+ #include "ProfilerDatabase.h"
+-#include "PromiseTimer.h"
+ #include "ReleaseHeapAccessScope.h"
+ #include "SamplingProfiler.h"
+ #include "StackVisitor.h"
+@@ -157,6 +158,8 @@ using namespace JSC;
+ 
+ namespace {
+ 
++#define EXIT_EXCEPTION 3
++
+ NO_RETURN_WITH_VALUE static void jscExit(int status)
+ {
+     waitForAsynchronousDisassembly();
+@@ -190,7 +193,7 @@ class Workers;
+ 
+ template<typename Func>
+ int runJSC(const CommandLine&, bool isWorker, const Func&);
+-static void checkException(GlobalObject*, bool isLastFile, bool hasException, JSValue, CommandLine&, bool& success);
++static void checkException(GlobalObject*, bool isLastFile, bool hasException, JSValue, const CommandLine&, bool& success);
+ 
+ class Message : public ThreadSafeRefCounted<Message> {
+ public:
+@@ -304,7 +307,10 @@ static EncodedJSValue JSC_HOST_CALL functionCallMasquerader(JSGlobalObject*, Cal
+ static EncodedJSValue JSC_HOST_CALL functionHasCustomProperties(JSGlobalObject*, CallFrame*);
+ static EncodedJSValue JSC_HOST_CALL functionDumpTypesForAllVariables(JSGlobalObject*, CallFrame*);
+ static EncodedJSValue JSC_HOST_CALL functionDrainMicrotasks(JSGlobalObject*, CallFrame*);
++static EncodedJSValue JSC_HOST_CALL functionSetTimeout(JSGlobalObject*, CallFrame*);
+ static EncodedJSValue JSC_HOST_CALL functionReleaseWeakRefs(JSGlobalObject*, CallFrame*);
++static EncodedJSValue JSC_HOST_CALL functionFinalizationRegistryLiveCount(JSGlobalObject*, CallFrame*);
++static EncodedJSValue JSC_HOST_CALL functionFinalizationRegistryDeadCount(JSGlobalObject*, CallFrame*);
+ static EncodedJSValue JSC_HOST_CALL functionIs32BitPlatform(JSGlobalObject*, CallFrame*);
+ static EncodedJSValue JSC_HOST_CALL functionCheckModuleSyntax(JSGlobalObject*, CallFrame*);
+ static EncodedJSValue JSC_HOST_CALL functionPlatformSupportsSamplingProfiler(JSGlobalObject*, CallFrame*);
+@@ -540,7 +546,11 @@ private:
+         addFunction(vm, "dumpTypesForAllVariables", functionDumpTypesForAllVariables , 0);
+ 
+         addFunction(vm, "drainMicrotasks", functionDrainMicrotasks, 0);
++        addFunction(vm, "setTimeout", functionSetTimeout, 2);
++
+         addFunction(vm, "releaseWeakRefs", functionReleaseWeakRefs, 0);
++        addFunction(vm, "finalizationRegistryLiveCount", functionFinalizationRegistryLiveCount, 0);
++        addFunction(vm, "finalizationRegistryDeadCount", functionFinalizationRegistryDeadCount, 0);
+ 
+         addFunction(vm, "getRandomSeed", functionGetRandomSeed, 0);
+         addFunction(vm, "setRandomSeed", functionSetRandomSeed, 1);
+@@ -640,6 +650,8 @@ private:
+     static Identifier moduleLoaderResolve(JSGlobalObject*, JSModuleLoader*, JSValue, JSValue, JSValue);
+     static JSInternalPromise* moduleLoaderFetch(JSGlobalObject*, JSModuleLoader*, JSValue, JSValue, JSValue);
+     static JSObject* moduleLoaderCreateImportMetaProperties(JSGlobalObject*, JSModuleLoader*, JSValue, JSModuleRecord*, JSValue);
++
++    static void reportUncaughtExceptionAtEventLoop(JSGlobalObject*, Exception*);
+ };
+ STATIC_ASSERT_ISO_SUBSPACE_SHARABLE(GlobalObject, JSGlobalObject);
+ 
+@@ -662,6 +674,7 @@ const GlobalObjectMethodTable GlobalObject::s_globalObjectMethodTable = {
+     &moduleLoaderCreateImportMetaProperties,
+     nullptr, // moduleLoaderEvaluate
+     nullptr, // promiseRejectionTracker
++    &reportUncaughtExceptionAtEventLoop,
+     nullptr, // defaultLanguage
+     nullptr, // compileStreaming
+     nullptr, // instantinateStreaming
+@@ -2218,6 +2231,29 @@ EncodedJSValue JSC_HOST_CALL functionDrainMicrotasks(JSGlobalObject* globalObjec
+     return JSValue::encode(jsUndefined());
+ }
+ 
++EncodedJSValue JSC_HOST_CALL functionSetTimeout(JSGlobalObject* globalObject, CallFrame* callFrame)
++{
++    VM& vm = globalObject->vm();
++    auto scope = DECLARE_THROW_SCOPE(vm);
++
++    // FIXME: This means we can't pass any internal function but I don't think that's common for testing.
++    auto callback = jsDynamicCast<JSFunction*>(vm, callFrame->argument(0));
++    if (!callback)
++        return throwVMTypeError(globalObject, scope, "First argument is not a JS function"_s);
++
++    // FIXME: We don't look at the timeout parameter because we don't have a schedule work later API.
++    vm.deferredWorkTimer->addPendingWork(vm, callback, { });
++    vm.deferredWorkTimer->scheduleWorkSoon(callback, [callback] {
++        JSGlobalObject* globalObject = callback->globalObject();
++        VM& vm = globalObject->vm();
++
++        MarkedArgumentBuffer args;
++        call(globalObject, callback, jsUndefined(), args, "You shouldn't see this...");
++        vm.deferredWorkTimer->cancelPendingWork(callback);
++    });
++    return JSValue::encode(jsUndefined());
++}
++
+ EncodedJSValue JSC_HOST_CALL functionReleaseWeakRefs(JSGlobalObject* globalObject, CallFrame*)
+ {
+     VM& vm = globalObject->vm();
+@@ -2225,6 +2261,32 @@ EncodedJSValue JSC_HOST_CALL functionReleaseWeakRefs(JSGlobalObject* globalObjec
+     return JSValue::encode(jsUndefined());
+ }
+ 
++static EncodedJSValue JSC_HOST_CALL functionFinalizationRegistryLiveCount(JSGlobalObject* globalObject, CallFrame* callFrame)
++{
++    VM& vm = globalObject->vm();
++    auto scope = DECLARE_THROW_SCOPE(vm);
++
++    auto* finalizationRegistry = jsDynamicCast<JSFinalizationRegistry*>(vm, callFrame->argument(0));
++    if (!finalizationRegistry)
++        return throwVMTypeError(globalObject, scope, "first argument is not a finalizationRegistry"_s);
++
++    auto locker = holdLock(finalizationRegistry->cellLock());
++    return JSValue::encode(jsNumber(finalizationRegistry->liveCount(locker)));
++}
++
++static EncodedJSValue JSC_HOST_CALL functionFinalizationRegistryDeadCount(JSGlobalObject* globalObject, CallFrame* callFrame)
++{
++    VM& vm = globalObject->vm();
++    auto scope = DECLARE_THROW_SCOPE(vm);
++
++    auto* finalizationRegistry = jsDynamicCast<JSFinalizationRegistry*>(vm, callFrame->argument(0));
++    if (!finalizationRegistry)
++        return throwVMTypeError(globalObject, scope, "first argument is not a finalizationRegistry"_s);
++
++    auto locker = holdLock(finalizationRegistry->cellLock());
++    return JSValue::encode(jsNumber(finalizationRegistry->deadCount(locker)));
++}
++
+ EncodedJSValue JSC_HOST_CALL functionIs32BitPlatform(JSGlobalObject*, CallFrame*)
+ {
+ #if USE(JSVALUE64)
+@@ -2599,10 +2661,10 @@ int main(int argc, char** argv)
+ 
+     // We can't use destructors in the following code because it uses Windows
+     // Structured Exception Handling
+-    int res = 0;
++    int res = EXIT_SUCCESS;
+     TRY
+         res = jscmain(argc, argv);
+-    EXCEPT(res = 3)
++    EXCEPT(res = EXIT_EXCEPTION)
+     finalizeStatsAtEndOfTesting();
+     if (getenv("JS_SHELL_WAIT_FOR_INPUT_TO_EXIT")) {
+         WTF::fastDisableScavenger();
+@@ -2673,7 +2735,7 @@ static void dumpException(GlobalObject* globalObject, JSValue exception)
+ #undef CHECK_EXCEPTION
+ }
+ 
+-static bool checkUncaughtException(VM& vm, GlobalObject* globalObject, JSValue exception, CommandLine& options)
++static bool checkUncaughtException(VM& vm, GlobalObject* globalObject, JSValue exception, const CommandLine& options)
+ {
+     const String& expectedExceptionName = options.m_uncaughtExceptionName;
+     auto scope = DECLARE_CATCH_SCOPE(vm);
+@@ -2705,7 +2767,7 @@ static bool checkUncaughtException(VM& vm, GlobalObject* globalObject, JSValue e
+     return false;
+ }
+ 
+-static void checkException(GlobalObject* globalObject, bool isLastFile, bool hasException, JSValue value, CommandLine& options, bool& success)
++static void checkException(GlobalObject* globalObject, bool isLastFile, bool hasException, JSValue value, const CommandLine& options, bool& success)
+ {
+     VM& vm = globalObject->vm();
+ 
+@@ -2724,6 +2786,15 @@ static void checkException(GlobalObject* globalObject, bool isLastFile, bool has
+         success = success && checkUncaughtException(vm, globalObject, (hasException) ? value : JSValue(), options);
+ }
+ 
++void GlobalObject::reportUncaughtExceptionAtEventLoop(JSGlobalObject* globalObject, Exception* exception)
++{
++    auto* global = jsCast<GlobalObject*>(globalObject);
++    dumpException(global, exception->value());
++    bool hideNoReturn = true;
++    if (hideNoReturn)
++        jscExit(EXIT_EXCEPTION);
++}
++
+ static void runWithOptions(GlobalObject* globalObject, CommandLine& options, bool& success)
+ {
+     Vector<Script>& scripts = options.m_scripts;
+@@ -3125,7 +3196,7 @@ int runJSC(const CommandLine& options, bool isWorker, const Func& func)
+         func(vm, globalObject, success);
+         vm.drainMicrotasks();
+     }
+-    vm.promiseTimer->runRunLoop();
++    vm.deferredWorkTimer->runRunLoop();
+     {
+         JSLockHolder locker(vm);
+         if (options.m_interactive && success)
+diff --git a/Source/JavaScriptCore/runtime/CommonIdentifiers.h b/Source/JavaScriptCore/runtime/CommonIdentifiers.h
+index 8dbc6d7..0ed6ef8 100644
+--- a/Source/JavaScriptCore/runtime/CommonIdentifiers.h
++++ b/Source/JavaScriptCore/runtime/CommonIdentifiers.h
+@@ -1,5 +1,5 @@
+ /*
+- *  Copyright (C) 2003-2019 Apple Inc. All rights reserved.
++ *  Copyright (C) 2003-2020 Apple Inc. All rights reserved.
+  *
+  *  This library is free software; you can redistribute it and/or
+  *  modify it under the terms of the GNU Library General Public
+@@ -36,6 +36,7 @@
+     macro(DateTimeFormat) \
+     macro(Error) \
+     macro(EvalError) \
++    macro(FinalizationRegistry) \
+     macro(Function) \
+     macro(Infinity) \
+     macro(Intl) \
+diff --git a/Source/JavaScriptCore/runtime/PromiseTimer.cpp b/Source/JavaScriptCore/runtime/DeferredWorkTimer.cpp
+similarity index 57%
+rename from Source/JavaScriptCore/runtime/PromiseTimer.cpp
+rename to Source/JavaScriptCore/runtime/DeferredWorkTimer.cpp
+index 861c437..1956da4 100644
+--- a/Source/JavaScriptCore/runtime/PromiseTimer.cpp
++++ b/Source/JavaScriptCore/runtime/DeferredWorkTimer.cpp
+@@ -1,5 +1,5 @@
+ /*
+- * Copyright (C) 2017-2019 Apple Inc. All rights reserved.
++ * Copyright (C) 2017-2020 Apple Inc. All rights reserved.
+  *
+  * Redistribution and use in source and binary forms, with or without
+  * modification, are permitted provided that the following conditions
+@@ -24,7 +24,7 @@
+  */
+ 
+ #include "config.h"
+-#include "PromiseTimer.h"
++#include "DeferredWorkTimer.h"
+ 
+ #include "JSPromise.h"
+ #include "StrongInlines.h"
+@@ -33,16 +33,16 @@
+ 
+ namespace JSC {
+ 
+-namespace PromiseTimerInternal {
+-static constexpr bool verbose = false;
++namespace DeferredWorkTimerInternal {
++static const bool verbose = false;
+ }
+ 
+-PromiseTimer::PromiseTimer(VM& vm)
++DeferredWorkTimer::DeferredWorkTimer(VM& vm)
+     : Base(vm)
+ {
+ }
+ 
+-void PromiseTimer::doWork(VM& vm)
++void DeferredWorkTimer::doWork(VM& vm)
+ {
+     ASSERT(vm.currentThreadIsHoldingAPILock());
+     m_taskLock.lock();
+@@ -53,94 +53,93 @@ void PromiseTimer::doWork(VM& vm)
+     }
+ 
+     while (!m_tasks.isEmpty()) {
+-        auto [ticket, task] = m_tasks.takeLast();
+-        dataLogLnIf(PromiseTimerInternal::verbose, "Doing work on promise: ", RawPointer(ticket));
++        auto [ticket, task] = m_tasks.takeFirst();
++        dataLogLnIf(DeferredWorkTimerInternal::verbose, "Doing work on: ", RawPointer(ticket));
+ 
+         // We may have already canceled these promises.
+-        if (m_pendingPromises.contains(ticket)) {
++        if (m_pendingTickets.contains(ticket)) {
+             // Allow tasks we run now to schedule work.
+             m_currentlyRunningTask = true;
+             m_taskLock.unlock(); 
+ 
++            // This is the start of a runloop turn, we can release any weakrefs here.
++            vm.finalizeSynchronousJSExecution();
++
++            auto scope = DECLARE_CATCH_SCOPE(vm);
+             task();
++            if (Exception* exception = scope.exception()) {
++                auto* globalObject = ticket->globalObject();
++                scope.clearException();
++                globalObject->globalObjectMethodTable()->reportUncaughtExceptionAtEventLoop(globalObject, exception);
++            }
++
+             vm.drainMicrotasks();
++            ASSERT(!vm.exceptionForInspection());
+ 
+             m_taskLock.lock();
+             m_currentlyRunningTask = false;
+         }
+     }
+ 
+-    if (m_pendingPromises.isEmpty() && m_shouldStopRunLoopWhenAllPromisesFinish) {
+-#if USE(CF)
+-        CFRunLoopStop(vm.runLoop());
+-#else
++    if (m_pendingTickets.isEmpty() && m_shouldStopRunLoopWhenAllTicketsFinish)
+         RunLoop::current().stop();
+-#endif
+-    }
+ 
+     m_taskLock.unlock();
+ }
+ 
+-void PromiseTimer::runRunLoop()
++void DeferredWorkTimer::runRunLoop()
+ {
+     ASSERT(!m_apiLock->vm()->currentThreadIsHoldingAPILock());
+-#if USE(CF)
+-    ASSERT(CFRunLoopGetCurrent() == m_apiLock->vm()->runLoop());
+-#endif
+-    m_shouldStopRunLoopWhenAllPromisesFinish = true;
+-    if (m_pendingPromises.size()) {
+-#if USE(CF)
+-        CFRunLoopRun();
+-#else
++    ASSERT(&RunLoop::current() == &m_apiLock->vm()->runLoop());
++    m_shouldStopRunLoopWhenAllTicketsFinish = true;
++    if (m_pendingTickets.size())
+         RunLoop::run();
+-#endif
+-    }
+ }
+ 
+-void PromiseTimer::addPendingPromise(VM& vm, JSPromise* ticket, Vector<Strong<JSCell>>&& dependencies)
++void DeferredWorkTimer::addPendingWork(VM& vm, Ticket ticket, Vector<Strong<JSCell>>&& dependencies)
+ {
+     ASSERT(vm.currentThreadIsHoldingAPILock());
+     for (unsigned i = 0; i < dependencies.size(); ++i)
+         ASSERT(dependencies[i].get() != ticket);
+ 
+-    auto result = m_pendingPromises.add(ticket, Vector<Strong<JSCell>>());
++    auto result = m_pendingTickets.add(ticket, Vector<Strong<JSCell>>());
+     if (result.isNewEntry) {
+-        dataLogLnIf(PromiseTimerInternal::verbose, "Adding new pending promise: ", RawPointer(ticket));
++        dataLogLnIf(DeferredWorkTimerInternal::verbose, "Adding new pending ticket: ", RawPointer(ticket));
+         dependencies.append(Strong<JSCell>(vm, ticket));
+         result.iterator->value = WTFMove(dependencies);
+     } else {
+-        dataLogLnIf(PromiseTimerInternal::verbose, "Adding new dependencies for promise: ", RawPointer(ticket));
++        dataLogLnIf(DeferredWorkTimerInternal::verbose, "Adding new dependencies for ticket: ", RawPointer(ticket));
+         result.iterator->value.appendVector(dependencies);
+     }
+ }
+ 
+-bool PromiseTimer::hasPendingPromise(JSPromise* ticket)
++bool DeferredWorkTimer::hasPendingWork(Ticket ticket)
+ {
+     ASSERT(ticket->vm().currentThreadIsHoldingAPILock());
+-    return m_pendingPromises.contains(ticket);
++    return m_pendingTickets.contains(ticket);
+ }
+ 
+-bool PromiseTimer::hasDependancyInPendingPromise(JSPromise* ticket, JSCell* dependency)
++bool DeferredWorkTimer::hasDependancyInPendingWork(Ticket ticket, JSCell* dependency)
+ {
+     ASSERT(ticket->vm().currentThreadIsHoldingAPILock());
+-    ASSERT(m_pendingPromises.contains(ticket));
++    ASSERT(m_pendingTickets.contains(ticket));
+ 
+-    auto result = m_pendingPromises.get(ticket);
++    auto result = m_pendingTickets.get(ticket);
+     return result.contains(dependency);
+ }
+ 
+-bool PromiseTimer::cancelPendingPromise(JSPromise* ticket)
++bool DeferredWorkTimer::cancelPendingWork(Ticket ticket)
+ {
+     ASSERT(ticket->vm().currentThreadIsHoldingAPILock());
+-    bool result = m_pendingPromises.remove(ticket);
++    bool result = m_pendingTickets.remove(ticket);
+ 
+     if (result)
+-        dataLogLnIf(PromiseTimerInternal::verbose, "Canceling promise: ", RawPointer(ticket));
++        dataLogLnIf(DeferredWorkTimerInternal::verbose, "Canceling ticket: ", RawPointer(ticket));
+ 
+     return result;
+ }
+ 
+-void PromiseTimer::scheduleWorkSoon(JSPromise* ticket, Task&& task)
++void DeferredWorkTimer::scheduleWorkSoon(Ticket ticket, Task&& task)
+ {
+     LockHolder locker(m_taskLock);
+     m_tasks.append(std::make_tuple(ticket, WTFMove(task)));
+diff --git a/Source/JavaScriptCore/runtime/PromiseTimer.h b/Source/JavaScriptCore/runtime/DeferredWorkTimer.h
+similarity index 67%
+rename from Source/JavaScriptCore/runtime/PromiseTimer.h
+rename to Source/JavaScriptCore/runtime/DeferredWorkTimer.h
+index 3a4d0f2..271a8ab 100644
+--- a/Source/JavaScriptCore/runtime/PromiseTimer.h
++++ b/Source/JavaScriptCore/runtime/DeferredWorkTimer.h
+@@ -1,5 +1,5 @@
+ /*
+- * Copyright (C) 2017 Apple Inc. All rights reserved.
++ * Copyright (C) 2017-2020 Apple Inc. All rights reserved.
+  *
+  * Redistribution and use in source and binary forms, with or without
+  * modification, are permitted provided that the following conditions
+@@ -28,6 +28,7 @@
+ #include "JSRunLoopTimer.h"
+ #include "Strong.h"
+ 
++#include <wtf/Deque.h>
+ #include <wtf/HashMap.h>
+ #include <wtf/Lock.h>
+ #include <wtf/Vector.h>
+@@ -38,39 +39,39 @@ class JSPromise;
+ class VM;
+ class JSCell;
+ 
+-class PromiseTimer final : public JSRunLoopTimer {
++class JS_EXPORT_PRIVATE DeferredWorkTimer final : public JSRunLoopTimer {
+ public:
+     using Base = JSRunLoopTimer;
+ 
+     void doWork(VM&) final;
+ 
+-    void addPendingPromise(VM&, JSPromise*, Vector<Strong<JSCell>>&& dependencies);
+-    JS_EXPORT_PRIVATE bool hasPendingPromise(JSPromise* ticket);
+-    JS_EXPORT_PRIVATE bool hasDependancyInPendingPromise(JSPromise* ticket, JSCell* dependency);
+-    // JSPromise should handle canceling when the promise is resolved or rejected.
+-    bool cancelPendingPromise(JSPromise*);
++    using Ticket = JSObject*;
++    void addPendingWork(VM&, Ticket, Vector<Strong<JSCell>>&& dependencies);
++    bool hasPendingWork(Ticket);
++    bool hasDependancyInPendingWork(Ticket, JSCell* dependency);
++    bool cancelPendingWork(Ticket);
+ 
+     using Task = Function<void()>;
+-    void scheduleWorkSoon(JSPromise*, Task&&);
++    void scheduleWorkSoon(Ticket, Task&&);
+ 
+     void stopRunningTasks() { m_runTasks = false; }
+ 
+-    JS_EXPORT_PRIVATE void runRunLoop();
++    void runRunLoop();
+ 
+-    static Ref<PromiseTimer> create(VM& vm)
++    static Ref<DeferredWorkTimer> create(VM& vm)
+     {
+-        return adoptRef(*new PromiseTimer(vm));
++        return adoptRef(*new DeferredWorkTimer(vm));
+     }
+ 
+ private:
+-    PromiseTimer(VM&);
++    DeferredWorkTimer(VM&);
+ 
+-    HashMap<JSPromise*, Vector<Strong<JSCell>>> m_pendingPromises;
+     Lock m_taskLock;
+     bool m_runTasks { true };
+-    bool m_shouldStopRunLoopWhenAllPromisesFinish { false };
++    bool m_shouldStopRunLoopWhenAllTicketsFinish { false };
+     bool m_currentlyRunningTask { false };
+-    Vector<std::tuple<JSPromise*, Task>> m_tasks;
++    Deque<std::tuple<Ticket, Task>> m_tasks;
++    HashMap<Ticket, Vector<Strong<JSCell>>> m_pendingTickets;
+ };
+ 
+ } // namespace JSC
+diff --git a/Source/JavaScriptCore/runtime/FinalizationRegistryConstructor.cpp b/Source/JavaScriptCore/runtime/FinalizationRegistryConstructor.cpp
+new file mode 100644
+index 0000000..2518f75
+--- /dev/null
++++ b/Source/JavaScriptCore/runtime/FinalizationRegistryConstructor.cpp
+@@ -0,0 +1,80 @@
++/*
++ * Copyright (C) 2020 Apple, Inc. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. ``AS IS'' AND ANY
++ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL APPLE INC. OR
++ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
++ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
++ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
++ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
++ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#include "config.h"
++#include "FinalizationRegistryConstructor.h"
++
++#include "Error.h"
++#include "FinalizationRegistryPrototype.h"
++#include "IteratorOperations.h"
++#include "JSCInlines.h"
++#include "JSFinalizationRegistry.h"
++#include "JSGlobalObject.h"
++#include "JSObjectInlines.h"
++
++
++namespace JSC {
++
++const ClassInfo FinalizationRegistryConstructor::s_info = { "Function", &Base::s_info, nullptr, nullptr, CREATE_METHOD_TABLE(FinalizationRegistryConstructor) };
++
++void FinalizationRegistryConstructor::finishCreation(VM& vm, FinalizationRegistryPrototype* prototype)
++{
++    Base::finishCreation(vm, "FinalizationRegistry"_s, NameAdditionMode::WithoutStructureTransition);
++    putDirectWithoutTransition(vm, vm.propertyNames->prototype, prototype, PropertyAttribute::DontEnum | PropertyAttribute::DontDelete | PropertyAttribute::ReadOnly);
++    putDirectWithoutTransition(vm, vm.propertyNames->length, jsNumber(1), PropertyAttribute::DontEnum | PropertyAttribute::ReadOnly);
++}
++
++static EncodedJSValue JSC_HOST_CALL callFinalizationRegistry(JSGlobalObject*, CallFrame*);
++static EncodedJSValue JSC_HOST_CALL constructFinalizationRegistry(JSGlobalObject*, CallFrame*);
++
++FinalizationRegistryConstructor::FinalizationRegistryConstructor(VM& vm, Structure* structure)
++    : Base(vm, structure, callFinalizationRegistry, constructFinalizationRegistry)
++{
++}
++
++static EncodedJSValue JSC_HOST_CALL callFinalizationRegistry(JSGlobalObject* globalObject, CallFrame*)
++{
++    VM& vm = globalObject->vm();
++    auto scope = DECLARE_THROW_SCOPE(vm);
++    return JSValue::encode(throwConstructorCannotBeCalledAsFunctionTypeError(globalObject, scope, "FinalizationRegistry"));
++}
++
++static EncodedJSValue JSC_HOST_CALL constructFinalizationRegistry(JSGlobalObject* globalObject, CallFrame* callFrame)
++{
++    VM& vm = globalObject->vm();
++    auto scope = DECLARE_THROW_SCOPE(vm);
++
++    if (!callFrame->argument(0).isCallable(vm))
++        return throwVMTypeError(globalObject, scope, "First argument to FinalizationRegistry should be a function"_s);
++
++    JSObject* newTarget = asObject(callFrame->newTarget());
++    Structure* finalizationRegistryStructure = callFrame->jsCallee() == newTarget
++        ? globalObject->finalizationRegistryStructure()
++        : InternalFunction::createSubclassStructure(globalObject, newTarget, getFunctionRealm(vm, newTarget)->finalizationRegistryStructure());
++    RETURN_IF_EXCEPTION(scope, encodedJSValue());
++    RELEASE_AND_RETURN(scope, JSValue::encode(JSFinalizationRegistry::create(vm, finalizationRegistryStructure, callFrame->uncheckedArgument(0).getObject())));
++}
++
++}
+diff --git a/Source/JavaScriptCore/runtime/FinalizationRegistryConstructor.h b/Source/JavaScriptCore/runtime/FinalizationRegistryConstructor.h
+new file mode 100644
+index 0000000..eae168c
+--- /dev/null
++++ b/Source/JavaScriptCore/runtime/FinalizationRegistryConstructor.h
+@@ -0,0 +1,59 @@
++/*
++ * Copyright (C) 2020 Apple Inc. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. ``AS IS'' AND ANY
++ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL APPLE INC. OR
++ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
++ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
++ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
++ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
++ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#include "InternalFunction.h"
++
++namespace JSC {
++
++class FinalizationRegistryPrototype;
++
++class FinalizationRegistryConstructor final : public InternalFunction {
++public:
++    using Base = InternalFunction;
++
++    static FinalizationRegistryConstructor* create(VM& vm, Structure* structure, FinalizationRegistryPrototype* prototype, GetterSetter*)
++    {
++        FinalizationRegistryConstructor* constructor = new (NotNull, allocateCell<FinalizationRegistryConstructor>(vm.heap)) FinalizationRegistryConstructor(vm, structure);
++        constructor->finishCreation(vm, prototype);
++        return constructor;
++    }
++
++    DECLARE_INFO;
++
++    static Structure* createStructure(VM& vm, JSGlobalObject* globalObject, JSValue prototype)
++    {
++        return Structure::create(vm, globalObject, prototype, TypeInfo(InternalFunctionType, StructureFlags), info());
++    }
++
++private:
++    FinalizationRegistryConstructor(VM&, Structure*);
++    void finishCreation(VM&, FinalizationRegistryPrototype*);
++};
++
++STATIC_ASSERT_ISO_SUBSPACE_SHARABLE(FinalizationRegistryConstructor, InternalFunction);
++
++}
+diff --git a/Source/JavaScriptCore/runtime/FinalizationRegistryPrototype.cpp b/Source/JavaScriptCore/runtime/FinalizationRegistryPrototype.cpp
+new file mode 100644
+index 0000000..63bb83f
+--- /dev/null
++++ b/Source/JavaScriptCore/runtime/FinalizationRegistryPrototype.cpp
+@@ -0,0 +1,108 @@
++/*
++ * Copyright (C) 2020 Apple, Inc. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. ``AS IS'' AND ANY
++ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL APPLE INC. OR
++ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
++ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
++ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
++ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
++ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#include "config.h"
++#include "FinalizationRegistryPrototype.h"
++
++#include "Error.h"
++#include "JSCInlines.h"
++#include "JSFinalizationRegistry.h"
++
++namespace JSC {
++
++const ClassInfo FinalizationRegistryPrototype::s_info = { "FinalizationRegistry", &Base::s_info, nullptr, nullptr, CREATE_METHOD_TABLE(FinalizationRegistryPrototype) };
++
++static EncodedJSValue JSC_HOST_CALL protoFuncFinalizationRegistryRegister(JSGlobalObject*, CallFrame*);
++static EncodedJSValue JSC_HOST_CALL protoFuncFinalizationRegistryUnregister(JSGlobalObject*, CallFrame*);
++
++void FinalizationRegistryPrototype::finishCreation(VM& vm, JSGlobalObject* globalObject)
++{
++    Base::finishCreation(vm);
++    ASSERT(inherits(vm, info()));
++
++    // We can't make this a property name because it's a resevered word in C++...
++    JSC_NATIVE_FUNCTION_WITHOUT_TRANSITION(Identifier::fromString(vm, "register"), protoFuncFinalizationRegistryRegister, static_cast<unsigned>(PropertyAttribute::DontEnum), 2);
++    JSC_NATIVE_FUNCTION_WITHOUT_TRANSITION(Identifier::fromString(vm, "unregister"), protoFuncFinalizationRegistryUnregister, static_cast<unsigned>(PropertyAttribute::DontEnum), 1);
++    JSC_TO_STRING_TAG_WITHOUT_TRANSITION();
++}
++
++ALWAYS_INLINE static JSFinalizationRegistry* getFinalizationRegistry(VM& vm, JSGlobalObject* globalObject, JSValue value)
++{
++    auto scope = DECLARE_THROW_SCOPE(vm);
++
++    if (UNLIKELY(!value.isObject())) {
++        throwTypeError(globalObject, scope, "Called FinalizationRegistry function on non-object"_s);
++        return nullptr;
++    }
++
++    auto* group = jsDynamicCast<JSFinalizationRegistry*>(vm, asObject(value));
++    if (LIKELY(group))
++        return group;
++
++    throwTypeError(globalObject, scope, "Called FinalizationRegistry function on a non-FinalizationRegistry object"_s);
++    return nullptr;
++}
++
++EncodedJSValue JSC_HOST_CALL protoFuncFinalizationRegistryRegister(JSGlobalObject* globalObject, CallFrame* callFrame)
++{
++    VM& vm = globalObject->vm();
++    auto scope = DECLARE_THROW_SCOPE(vm);
++
++    auto* group = getFinalizationRegistry(vm, globalObject, callFrame->thisValue());
++    RETURN_IF_EXCEPTION(scope, { });
++
++    JSValue target = callFrame->argument(0);
++    if (!target.isObject())
++        return throwVMTypeError(globalObject, scope, "register requires an object as the target"_s);
++
++    JSValue holdings = callFrame->argument(1);
++    if (sameValue(globalObject, target, holdings))
++        return throwVMTypeError(globalObject, scope, "register expects the target object and the holdings parameter are not the same. Otherwise, the target can never be collected"_s);
++
++    JSValue unregisterToken = callFrame->argument(2);
++    if (!unregisterToken.isUndefined() && !unregisterToken.isObject())
++        return throwVMTypeError(globalObject, scope, "register requires an object as the unregistration token"_s);
++
++    group->registerTarget(vm, target.getObject(), holdings, unregisterToken);
++    return encodedJSUndefined();
++}
++
++EncodedJSValue JSC_HOST_CALL protoFuncFinalizationRegistryUnregister(JSGlobalObject* globalObject, CallFrame* callFrame)
++{
++    VM& vm = globalObject->vm();
++    auto scope = DECLARE_THROW_SCOPE(vm);
++
++    auto* group = getFinalizationRegistry(vm, globalObject, callFrame->thisValue());
++    RETURN_IF_EXCEPTION(scope, { });
++
++    if (auto* token = jsDynamicCast<JSObject*>(vm, callFrame->argument(0))) {
++        bool result = group->unregister(vm, token);
++        return JSValue::encode(jsBoolean(result));
++    }
++
++    return throwVMTypeError(globalObject, scope, "unregister requires an object is the unregistration token"_s);
++}
++
++}
+diff --git a/Source/JavaScriptCore/runtime/FinalizationRegistryPrototype.h b/Source/JavaScriptCore/runtime/FinalizationRegistryPrototype.h
+new file mode 100644
+index 0000000..c7223eb
+--- /dev/null
++++ b/Source/JavaScriptCore/runtime/FinalizationRegistryPrototype.h
+@@ -0,0 +1,65 @@
++/*
++ * Copyright (C) 2020 Apple, Inc. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. ``AS IS'' AND ANY
++ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL APPLE INC. OR
++ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
++ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
++ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
++ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
++ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#include "JSObject.h"
++
++namespace JSC {
++
++class FinalizationRegistryPrototype final : public JSNonFinalObject {
++public:
++    using Base = JSNonFinalObject;
++
++    template<typename CellType, SubspaceAccess>
++    static IsoSubspace* subspaceFor(VM& vm)
++    {
++        STATIC_ASSERT_ISO_SUBSPACE_SHARABLE(FinalizationRegistryPrototype, Base);
++        return &vm.plainObjectSpace;
++    }
++
++    static FinalizationRegistryPrototype* create(VM& vm, JSGlobalObject* globalObject, Structure* structure)
++    {
++        FinalizationRegistryPrototype* prototype = new (NotNull, allocateCell<FinalizationRegistryPrototype>(vm.heap)) FinalizationRegistryPrototype(vm, structure);
++        prototype->finishCreation(vm, globalObject);
++        return prototype;
++    }
++
++    DECLARE_INFO;
++
++    static Structure* createStructure(VM& vm, JSGlobalObject* globalObject, JSValue prototype)
++    {
++        return Structure::create(vm, globalObject, prototype, TypeInfo(ObjectType, StructureFlags), info());
++    }
++
++private:
++    FinalizationRegistryPrototype(VM& vm, Structure* structure)
++        : Base(vm, structure)
++    { }
++
++    void finishCreation(VM&, JSGlobalObject*);
++};
++
++}
+diff --git a/Source/JavaScriptCore/runtime/IntlRelativeTimeFormat.h b/Source/JavaScriptCore/runtime/IntlRelativeTimeFormat.h
+index 0847b5e..ebd30b7 100644
+--- a/Source/JavaScriptCore/runtime/IntlRelativeTimeFormat.h
++++ b/Source/JavaScriptCore/runtime/IntlRelativeTimeFormat.h
+@@ -1,5 +1,6 @@
+ /*
+  * Copyright (C) 2020 Sony Interactive Entertainment Inc.
++ * Copyright (C) 2020 Apple Inc. All rights reserved.
+  *
+  * Redistribution and use in source and binary forms, with or without
+  * modification, are permitted provided that the following conditions
+diff --git a/Source/JavaScriptCore/runtime/JSFinalizationRegistry.cpp b/Source/JavaScriptCore/runtime/JSFinalizationRegistry.cpp
+new file mode 100644
+index 0000000..cf846d2
+--- /dev/null
++++ b/Source/JavaScriptCore/runtime/JSFinalizationRegistry.cpp
+@@ -0,0 +1,228 @@
++/*
++ * Copyright (C) 2020 Apple, Inc. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. ``AS IS'' AND ANY
++ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL APPLE INC. OR
++ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
++ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
++ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
++ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
++ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#include "config.h"
++#include "JSFinalizationRegistry.h"
++
++#include "DeferredWorkTimer.h"
++#include "JSCInlines.h"
++#include "JSInternalFieldObjectImplInlines.h"
++
++namespace JSC {
++
++const ClassInfo JSFinalizationRegistry::s_info = { "FinalizationRegistry", &Base::s_info, nullptr, nullptr, CREATE_METHOD_TABLE(JSFinalizationRegistry) };
++
++Structure* JSFinalizationRegistry::createStructure(VM& vm, JSGlobalObject* globalObject, JSValue prototype)
++{
++    return Structure::create(vm, globalObject, prototype, TypeInfo(ObjectType, StructureFlags), info());
++}
++
++JSFinalizationRegistry* JSFinalizationRegistry::create(VM& vm, Structure* structure, JSObject* callback)
++{
++    JSFinalizationRegistry* instance = new (NotNull, allocateCell<JSFinalizationRegistry>(vm.heap)) JSFinalizationRegistry(vm, structure);
++    instance->finishCreation(vm, callback);
++    return instance;
++}
++
++void JSFinalizationRegistry::finishCreation(VM& vm, JSObject* callback)
++{
++    Base::finishCreation(vm);
++    ASSERT(callback->isCallable(vm));
++    auto values = initialValues();
++    for (unsigned index = 0; index < values.size(); ++index)
++        Base::internalField(index).setWithoutWriteBarrier(values[index]);
++    internalField(Field::Callback).setWithoutWriteBarrier(callback);
++}
++
++void JSFinalizationRegistry::visitChildren(JSCell* cell, SlotVisitor& visitor)
++{
++    Base::visitChildren(cell, visitor);
++
++    auto* thisObject = jsCast<JSFinalizationRegistry*>(cell);
++
++    auto locker = holdLock(thisObject->cellLock());
++    for (const auto& iter : thisObject->m_liveRegistrations) {
++        for (auto& registration : iter.value)
++            visitor.append(registration.holdings);
++    }
++    for (auto& registration : thisObject->m_noUnregistrationLive)
++        visitor.append(registration.holdings);
++    for (const auto& iter : thisObject->m_deadRegistrations) {
++        for (auto& holdings : iter.value)
++            visitor.append(holdings);
++    }
++    for (auto& holdings : thisObject->m_noUnregistrationDead)
++        visitor.append(holdings);
++
++    size_t totalBufferSizesInBytes = thisObject->m_deadRegistrations.capacity() * sizeof(decltype(thisObject->m_deadRegistrations)::KeyValuePairType);
++    totalBufferSizesInBytes += thisObject->m_liveRegistrations.capacity() * sizeof(decltype(thisObject->m_deadRegistrations)::KeyValuePairType);
++    totalBufferSizesInBytes += thisObject->m_noUnregistrationLive.capacity() * sizeof(decltype(thisObject->m_noUnregistrationLive.takeLast()));
++    totalBufferSizesInBytes += thisObject->m_noUnregistrationDead.capacity() * sizeof(decltype(thisObject->m_noUnregistrationLive.takeLast()));
++    visitor.vm().heap.reportExtraMemoryVisited(totalBufferSizesInBytes);
++}
++
++void JSFinalizationRegistry::destroy(JSCell* table)
++{
++    static_cast<JSFinalizationRegistry*>(table)->~JSFinalizationRegistry();
++}
++
++void JSFinalizationRegistry::finalizeUnconditionally(VM& vm)
++{
++    auto locker = holdLock(cellLock());
++
++    auto removeFromVector = [] (auto& vector, size_t position) {
++        std::swap(vector[position], vector.last());
++        return vector.takeLast();
++    };
++
++    bool readiedCell = false;
++    for (unsigned i = 0; i < m_noUnregistrationLive.size(); ++i) {
++        ASSERT(!m_noUnregistrationLive[i].holdings.get().isCell() || vm.heap.isMarked(m_noUnregistrationLive[i].holdings.get().asCell()));
++        if (!vm.heap.isMarked(m_noUnregistrationLive[i].target)) {
++            m_noUnregistrationDead.append(removeFromVector(m_noUnregistrationLive, i).holdings);
++            readiedCell = true;
++        }
++    }
++
++    m_liveRegistrations.removeIf([&] (auto& bucket) -> bool {
++        ASSERT(bucket.value.size());
++
++        bool keyIsDead = !vm.heap.isMarked(bucket.key);
++
++        for (size_t i = 0; i < bucket.value.size(); i++) {
++            ASSERT(!bucket.value[i].holdings.get().isCell() || vm.heap.isMarked(bucket.value[i].holdings.get().asCell()));
++            if (!vm.heap.isMarked(bucket.value[i].target)) {
++                if (keyIsDead)
++                    m_noUnregistrationDead.append(removeFromVector(bucket.value, i).holdings);
++                else {
++                    auto deadList = m_deadRegistrations.add(bucket.key, DeadRegistrations());
++                    deadList.iterator->value.append(removeFromVector(bucket.value, i).holdings);
++                }
++                readiedCell = true;
++            } else if (keyIsDead)
++                m_noUnregistrationLive.append(removeFromVector(bucket.value, i));
++        }
++
++        return !bucket.value.size();
++    });
++
++    if (!vm.deferredWorkTimer->hasPendingWork(this) && (readiedCell || deadCount(locker))) {
++        vm.deferredWorkTimer->addPendingWork(vm, this, { });
++        ASSERT(vm.deferredWorkTimer->hasPendingWork(this));
++        vm.deferredWorkTimer->scheduleWorkSoon(this, [this] {
++            JSGlobalObject* globalObject = this->globalObject();
++            VM& vm = globalObject->vm();
++            this->runFinalizationCleanup(globalObject);
++            vm.deferredWorkTimer->cancelPendingWork(this);
++        });
++    }
++}
++
++void JSFinalizationRegistry::runFinalizationCleanup(JSGlobalObject* globalObject)
++{
++    VM& vm = globalObject->vm();
++    auto scope = DECLARE_THROW_SCOPE(vm);
++
++    while (JSValue value = takeDeadHoldingsValue()) {
++        MarkedArgumentBuffer args;
++        args.append(value);
++        call(globalObject, callback(), args, "This should not be visible: please report a bug to bugs.webkit.org");
++        RETURN_IF_EXCEPTION(scope, void());
++    }
++}
++
++JSValue JSFinalizationRegistry::takeDeadHoldingsValue()
++{
++    auto locker = holdLock(cellLock());
++    JSValue result;
++    if (m_noUnregistrationDead.size())
++        result = m_noUnregistrationDead.takeLast().get();
++    else {
++        auto iter = m_deadRegistrations.begin();
++        if (iter == m_deadRegistrations.end())
++            return JSValue();
++        ASSERT(iter->value.size());
++        result = iter->value.takeLast().get();
++        if (!iter->value.size())
++            m_deadRegistrations.remove(iter);
++    }
++
++    if constexpr (ASSERT_ENABLED) {
++        for (const auto& iter : m_deadRegistrations)
++            RELEASE_ASSERT(iter.value.size());
++    }
++
++    return result;
++}
++
++void JSFinalizationRegistry::registerTarget(VM& vm, JSObject* target, JSValue holdings, JSValue token)
++{
++    auto locker = holdLock(cellLock());
++    Registration registration;
++    registration.target = target;
++    registration.holdings.setWithoutWriteBarrier(holdings);
++    if (token.isUndefined())
++        m_noUnregistrationLive.append(WTFMove(registration));
++    else {
++        auto result = m_liveRegistrations.add(jsSecureCast<JSObject*>(vm, token), LiveRegistrations());
++        result.iterator->value.append(WTFMove(registration));
++    }
++    vm.heap.writeBarrier(this);
++}
++
++bool JSFinalizationRegistry::unregister(VM&, JSObject* token)
++{
++    // We don't need to write barrier ourselves here because we will only point to less things after this finishes.
++    auto locker = holdLock(cellLock());
++    bool result = m_liveRegistrations.remove(token);
++    result |= m_deadRegistrations.remove(token);
++
++    return result;
++}
++
++size_t JSFinalizationRegistry::liveCount(const Locker<JSCellLock>&)
++{
++    size_t count = m_noUnregistrationLive.size();
++    for (const auto& iter : m_liveRegistrations)
++        count += iter.value.size();
++
++    return count;
++}
++
++size_t JSFinalizationRegistry::deadCount(const Locker<JSCellLock>&)
++{
++    size_t count = m_noUnregistrationDead.size();
++    for (const auto& iter : m_deadRegistrations)
++        count += iter.value.size();
++
++    return count;
++}
++
++String JSFinalizationRegistry::toStringName(const JSC::JSObject*, JSGlobalObject*)
++{
++    return "Object"_s;
++}
++
++}
+diff --git a/Source/JavaScriptCore/runtime/JSFinalizationRegistry.h b/Source/JavaScriptCore/runtime/JSFinalizationRegistry.h
+new file mode 100644
+index 0000000..61f004d
+--- /dev/null
++++ b/Source/JavaScriptCore/runtime/JSFinalizationRegistry.h
+@@ -0,0 +1,113 @@
++/*
++ * Copyright (C) 2020 Apple, Inc. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. ``AS IS'' AND ANY
++ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL APPLE INC. OR
++ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
++ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
++ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
++ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
++ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#include "JSInternalFieldObjectImpl.h"
++
++namespace JSC {
++
++class JSFinalizationRegistry final : public JSInternalFieldObjectImpl<1> {
++public:
++    using Base = JSInternalFieldObjectImpl<1>;
++
++    enum class Field : uint8_t {
++        Callback,
++    };
++
++    static size_t allocationSize(Checked<size_t> inlineCapacity)
++    {
++        ASSERT_UNUSED(inlineCapacity, inlineCapacity == 0U);
++        return sizeof(JSFinalizationRegistry);
++    }
++
++    template<typename CellType, SubspaceAccess mode>
++    static IsoSubspace* subspaceFor(VM& vm)
++    {
++        return vm.finalizationRegistrySpace<mode>();
++    }
++
++    static std::array<JSValue, numberOfInternalFields> initialValues()
++    {
++        return { {
++            jsNull(),
++        } };
++    }
++
++    const WriteBarrier<Unknown>& internalField(Field field) const { return Base::internalField(static_cast<uint32_t>(field)); }
++    WriteBarrier<Unknown>& internalField(Field field) { return Base::internalField(static_cast<uint32_t>(field)); }
++
++    JSObject* callback() const { return jsCast<JSObject*>(internalField(Field::Callback).get()); }
++
++    static JSFinalizationRegistry* create(VM&, Structure*, JSObject* callback);
++    static JSFinalizationRegistry* createWithInitialValues(VM&, Structure*);
++    static Structure* createStructure(VM&, JSGlobalObject*, JSValue prototype);
++
++    void runFinalizationCleanup(JSGlobalObject*);
++
++    DECLARE_EXPORT_INFO;
++
++    void finalizeUnconditionally(VM&);
++    static void visitChildren(JSCell*, SlotVisitor&);
++    static void destroy(JSCell*);
++    static constexpr bool needsDestruction = true;
++
++    JSValue takeDeadHoldingsValue();
++
++    bool unregister(VM&, JSObject* token);
++    // token should be a JSObject or undefined.
++    void registerTarget(VM&, JSObject* target, JSValue holdings, JSValue token);
++
++    JS_EXPORT_PRIVATE size_t liveCount(const Locker<JSCellLock>&);
++    JS_EXPORT_PRIVATE size_t deadCount(const Locker<JSCellLock>&);
++
++private:
++    JSFinalizationRegistry(VM& vm, Structure* structure)
++        : Base(vm, structure)
++    {
++    }
++
++    JS_EXPORT_PRIVATE void finishCreation(VM&, JSObject* callback);
++
++    static String toStringName(const JSObject*, JSGlobalObject*);
++
++    struct Registration {
++        JSObject* target;
++        WriteBarrier<Unknown> holdings;
++    };
++
++    using LiveRegistrations = Vector<Registration>;
++    // We don't need the target anymore since we know it's dead.
++    using DeadRegistrations = Vector<WriteBarrier<Unknown>>;
++
++    // Note that we don't bother putting a write barrier on the key or target because they are weakly referenced.
++    HashMap<JSObject*, LiveRegistrations> m_liveRegistrations;
++    HashMap<JSObject*, DeadRegistrations> m_deadRegistrations;
++    // We use a separate list for no unregister values instead of a special key in the tables above because the HashMap has a tendency to reallocate under us when iterating...
++    LiveRegistrations m_noUnregistrationLive;
++    DeadRegistrations m_noUnregistrationDead;
++};
++
++} // namespace JSC
+diff --git a/Source/JavaScriptCore/runtime/JSGlobalObject.cpp b/Source/JavaScriptCore/runtime/JSGlobalObject.cpp
+index 1eda7eb..a0c6fcd 100644
+--- a/Source/JavaScriptCore/runtime/JSGlobalObject.cpp
++++ b/Source/JavaScriptCore/runtime/JSGlobalObject.cpp
+@@ -61,6 +61,8 @@
+ #include "DirectArguments.h"
+ #include "ErrorConstructor.h"
+ #include "ErrorPrototype.h"
++#include "FinalizationRegistryConstructor.h"
++#include "FinalizationRegistryPrototype.h"
+ #include "FunctionConstructor.h"
+ #include "FunctionPrototype.h"
+ #include "GeneratorFunctionConstructor.h"
+@@ -99,6 +101,7 @@
+ #include "JSDataView.h"
+ #include "JSDataViewPrototype.h"
+ #include "JSDollarVM.h"
++#include "JSFinalizationRegistry.h"
+ #include "JSFunction.h"
+ #include "JSGenerator.h"
+ #include "JSGeneratorFunction.h"
+@@ -379,6 +382,7 @@ const GlobalObjectMethodTable JSGlobalObject::s_globalObjectMethodTable = {
+     nullptr, // moduleLoaderCreateImportMetaProperties
+     nullptr, // moduleLoaderEvaluate
+     nullptr, // promiseRejectionTracker
++    &reportUncaughtExceptionAtEventLoop,
+     nullptr, // defaultLanguage
+     nullptr, // compileStreaming
+     nullptr, // instantiateStreaming
+@@ -2169,6 +2173,11 @@ void JSGlobalObject::queueMicrotask(Ref<Microtask>&& task)
+     vm().queueMicrotask(*this, WTFMove(task));
+ }
+ 
++void JSGlobalObject::reportUncaughtExceptionAtEventLoop(JSGlobalObject*, Exception* exception)
++{
++    dataLogLn("Uncaught Exception at run loop: ", exception->value());
++}
++
+ void JSGlobalObject::setDebugger(Debugger* debugger)
+ {
+     m_debugger = debugger;
+diff --git a/Source/JavaScriptCore/runtime/JSGlobalObject.h b/Source/JavaScriptCore/runtime/JSGlobalObject.h
+index d21215d..80e89c8 100644
+--- a/Source/JavaScriptCore/runtime/JSGlobalObject.h
++++ b/Source/JavaScriptCore/runtime/JSGlobalObject.h
+@@ -138,6 +138,8 @@ constexpr bool typeExposedByDefault = true;
+     macro(JSPromise, promise, promise, JSPromise, Promise, object, typeExposedByDefault) \
+     macro(BigInt, bigInt, bigIntObject, BigIntObject, BigInt, object, Options::useBigInt()) \
+     macro(WeakObjectRef, weakObjectRef, weakObjectRef, JSWeakObjectRef, WeakRef, object, Options::useWeakRefs()) \
++    macro(FinalizationRegistry, finalizationRegistry, finalizationRegistry, JSFinalizationRegistry, FinalizationRegistry, object, Options::useWeakRefs()) \
++
+ 
+ #define FOR_EACH_BUILTIN_DERIVED_ITERATOR_TYPE(macro) \
+     macro(StringIterator, stringIterator, stringIterator, JSStringIterator, StringIterator, iterator, typeExposedByDefault) \
+@@ -227,6 +229,9 @@ struct GlobalObjectMethodTable {
+     typedef void (*PromiseRejectionTrackerPtr)(JSGlobalObject*, JSPromise*, JSPromiseRejectionOperation);
+     PromiseRejectionTrackerPtr promiseRejectionTracker;
+ 
++    typedef void (*ReportUncaughtExceptionAtEventLoopPtr)(JSGlobalObject*, Exception*);
++    ReportUncaughtExceptionAtEventLoopPtr reportUncaughtExceptionAtEventLoop;
++
+     typedef String (*DefaultLanguageFunctionPtr)();
+     DefaultLanguageFunctionPtr defaultLanguage;
+ 
+@@ -452,21 +457,6 @@ public:
+     WeakRandom m_weakRandom;
+     RegExpGlobalData m_regExpGlobalData;
+ 
+-    JSCallee* stackOverflowFrameCallee() const { return m_stackOverflowFrameCallee.get(); }
+-
+-    InlineWatchpointSet& arrayIteratorProtocolWatchpointSet() { return m_arrayIteratorProtocolWatchpointSet; }
+-    InlineWatchpointSet& mapIteratorProtocolWatchpointSet() { return m_mapIteratorProtocolWatchpointSet; }
+-    InlineWatchpointSet& setIteratorProtocolWatchpointSet() { return m_setIteratorProtocolWatchpointSet; }
+-    InlineWatchpointSet& stringIteratorProtocolWatchpointSet() { return m_stringIteratorProtocolWatchpointSet; }
+-    InlineWatchpointSet& mapSetWatchpointSet() { return m_mapSetWatchpointSet; }
+-    InlineWatchpointSet& setAddWatchpointSet() { return m_setAddWatchpointSet; }
+-    InlineWatchpointSet& arraySpeciesWatchpointSet() { return m_arraySpeciesWatchpointSet; }
+-    InlineWatchpointSet& arrayJoinWatchpointSet() { return m_arrayJoinWatchpointSet; }
+-    InlineWatchpointSet& numberToStringWatchpointSet()
+-    {
+-        RELEASE_ASSERT(VM::canUseJIT());
+-        return m_numberToStringWatchpointSet;
+-    }
+     // If this hasn't been invalidated, it means the array iterator protocol
+     // is not observable to user code yet.
+     InlineWatchpointSet m_arrayIteratorProtocolWatchpointSet;
+@@ -493,6 +483,23 @@ public:
+     std::unique_ptr<ObjectPropertyChangeAdaptiveWatchpoint<InlineWatchpointSet>> m_setPrototypeAddWatchpoint;
+     std::unique_ptr<ObjectPropertyChangeAdaptiveWatchpoint<InlineWatchpointSet>> m_numberPrototypeToStringWatchpoint;
+ 
++public:
++    JSCallee* stackOverflowFrameCallee() const { return m_stackOverflowFrameCallee.get(); }
++
++    InlineWatchpointSet& arrayIteratorProtocolWatchpointSet() { return m_arrayIteratorProtocolWatchpointSet; }
++    InlineWatchpointSet& mapIteratorProtocolWatchpointSet() { return m_mapIteratorProtocolWatchpointSet; }
++    InlineWatchpointSet& setIteratorProtocolWatchpointSet() { return m_setIteratorProtocolWatchpointSet; }
++    InlineWatchpointSet& stringIteratorProtocolWatchpointSet() { return m_stringIteratorProtocolWatchpointSet; }
++    InlineWatchpointSet& mapSetWatchpointSet() { return m_mapSetWatchpointSet; }
++    InlineWatchpointSet& setAddWatchpointSet() { return m_setAddWatchpointSet; }
++    InlineWatchpointSet& arraySpeciesWatchpointSet() { return m_arraySpeciesWatchpointSet; }
++    InlineWatchpointSet& arrayJoinWatchpointSet() { return m_arrayJoinWatchpointSet; }
++    InlineWatchpointSet& numberToStringWatchpointSet()
++    {
++        RELEASE_ASSERT(VM::canUseJIT());
++        return m_numberToStringWatchpointSet;
++    }
++
+     bool isArrayPrototypeIteratorProtocolFastAndNonObservable();
+     bool isMapPrototypeIteratorProtocolFastAndNonObservable();
+     bool isSetPrototypeIteratorProtocolFastAndNonObservable();
+@@ -818,6 +825,8 @@ public:
+     void setUnhandledRejectionCallback(VM& vm, JSObject* function) { m_unhandledRejectionCallback.set(vm, function); }
+     JSObject* unhandledRejectionCallback() const { return m_unhandledRejectionCallback.get(); }
+ 
++    static void reportUncaughtExceptionAtEventLoop(JSGlobalObject*, Exception*);
++
+     JSObject* arrayBufferConstructor() const { return m_arrayBufferStructure.constructor(this); }
+ 
+     JSObject* arrayBufferPrototype(ArrayBufferSharingMode sharingMode) const
+diff --git a/Source/JavaScriptCore/runtime/JSPromise.cpp b/Source/JavaScriptCore/runtime/JSPromise.cpp
+index c9b188b..a2caa3f 100644
+--- a/Source/JavaScriptCore/runtime/JSPromise.cpp
++++ b/Source/JavaScriptCore/runtime/JSPromise.cpp
+@@ -27,11 +27,11 @@
+ #include "JSPromise.h"
+ 
+ #include "BuiltinNames.h"
++#include "DeferredWorkTimer.h"
+ #include "JSCInlines.h"
+ #include "JSInternalFieldObjectImplInlines.h"
+ #include "JSPromiseConstructor.h"
+ #include "Microtask.h"
+-#include "PromiseTimer.h"
+ 
+ namespace JSC {
+ 
+@@ -167,7 +167,7 @@ void JSPromise::resolve(JSGlobalObject* lexicalGlobalObject, JSValue value)
+         callFunction(lexicalGlobalObject, globalObject->resolvePromiseFunction(), this, value);
+         RETURN_IF_EXCEPTION(scope, void());
+     }
+-    vm.promiseTimer->cancelPendingPromise(this);
++    vm.deferredWorkTimer->cancelPendingWork(this);
+ }
+ 
+ void JSPromise::reject(JSGlobalObject* lexicalGlobalObject, JSValue value)
+@@ -181,7 +181,7 @@ void JSPromise::reject(JSGlobalObject* lexicalGlobalObject, JSValue value)
+         callFunction(lexicalGlobalObject, globalObject->rejectPromiseFunction(), this, value);
+         RETURN_IF_EXCEPTION(scope, void());
+     }
+-    vm.promiseTimer->cancelPendingPromise(this);
++    vm.deferredWorkTimer->cancelPendingWork(this);
+ }
+ 
+ void JSPromise::rejectAsHandled(JSGlobalObject* lexicalGlobalObject, JSValue value)
+diff --git a/Source/JavaScriptCore/runtime/OptionsList.h b/Source/JavaScriptCore/runtime/OptionsList.h
+index b6ff391..ca5edd6 100644
+--- a/Source/JavaScriptCore/runtime/OptionsList.h
++++ b/Source/JavaScriptCore/runtime/OptionsList.h
+@@ -485,7 +485,8 @@ constexpr bool enableWebAssemblyStreamingApi = false;
+     v(Bool, useEagerWebAssemblyModuleHashing, false, Normal, "Unnamed WebAssembly modules are identified in backtraces through their hash, if available.") \
+     v(Bool, useWebAssemblyReferences, false, Normal, "Allow types from the wasm references spec.") \
+     v(Bool, useWebAssemblyMultiValues, true, Normal, "Allow types from the wasm mulit-values spec.") \
+-    v(Bool, useWeakRefs, false, Normal, "Expose the WeakRef constructor.") \
++    /* Finalizers must remain suspended for detached windows. */ \
++    v(Bool, useWeakRefs, true, Normal, "Expose the WeakRef constructor.") \
+     v(Bool, useBigInt, true, Normal, "If true, we will enable BigInt support.") \
+     v(Bool, useIntlLocale, false, Normal, "Expose the Intl.Locale constructor.") \
+     v(Bool, useIntlRelativeTimeFormat, false, Normal, "Expose the Intl.RelativeTimeFormat constructor.") \
+diff --git a/Source/JavaScriptCore/runtime/StructureIDTable.cpp b/Source/JavaScriptCore/runtime/StructureIDTable.cpp
+index acb34c9..e211397 100644
+--- a/Source/JavaScriptCore/runtime/StructureIDTable.cpp
++++ b/Source/JavaScriptCore/runtime/StructureIDTable.cpp
+@@ -32,6 +32,10 @@ namespace JSC {
+ 
+ #if USE(JSVALUE64)
+ 
++namespace StructureIDTableInternal {
++static constexpr bool verbose = false;
++}
++
+ StructureIDTable::StructureIDTable()
+     : m_table(makeUniqueArray<StructureOrOffset>(s_initialSize))
+     , m_size(1)
+@@ -161,11 +165,14 @@ StructureID StructureIDTable::allocateID(Structure* structure)
+     table()[structureIndex].encodedStructureBits = encode(structure, result);
+     m_size++;
+     ASSERT(!isNuked(result));
++
++    dataLogLnIf(StructureIDTableInternal::verbose, "Allocated StructureID ", result, " for Structure ", RawPointer(structure));
+     return result;
+ }
+ 
+ void StructureIDTable::deallocateID(Structure* structure, StructureID structureID)
+ {
++    dataLogLnIf(StructureIDTableInternal::verbose, "Deallocated StructureID ", structureID);
+     ASSERT(structureID != s_unusedID);
+     uint32_t structureIndex = structureID >> s_numberOfEntropyBits;
+     ASSERT(structureIndex && structureIndex < s_maximumNumberOfStructures);
+diff --git a/Source/JavaScriptCore/runtime/VM.cpp b/Source/JavaScriptCore/runtime/VM.cpp
+index fa98c51..abde292 100644
+--- a/Source/JavaScriptCore/runtime/VM.cpp
++++ b/Source/JavaScriptCore/runtime/VM.cpp
+@@ -45,6 +45,7 @@
+ #include "DOMAttributeGetterSetter.h"
+ #include "DateInstance.h"
+ #include "DebuggerScope.h"
++#include "DeferredWorkTimer.h"
+ #include "Disassembler.h"
+ #include "DoublePredictionFuzzerAgent.h"
+ #include "ErrorInstance.h"
+@@ -88,6 +89,7 @@
+ #include "JSCallee.h"
+ #include "JSCustomGetterSetterFunction.h"
+ #include "JSDestructibleObjectHeapCellType.h"
++#include "JSFinalizationRegistry.h"
+ #include "JSFunction.h"
+ #include "JSGlobalLexicalEnvironment.h"
+ #include "JSGlobalObject.h"
+@@ -133,7 +135,6 @@
+ #include "ProfilerDatabase.h"
+ #include "ProgramCodeBlock.h"
+ #include "ProgramExecutable.h"
+-#include "PromiseTimer.h"
+ #include "PropertyMapHashTable.h"
+ #include "ProxyRevoke.h"
+ #include "RandomizingFuzzerAgent.h"
+@@ -292,6 +293,7 @@ VM::VM(VMType vmType, HeapType heapType)
+     , callbackObjectHeapCellType(IsoHeapCellType::create<JSCallbackObject<JSNonFinalObject>>())
+     , dateInstanceHeapCellType(IsoHeapCellType::create<DateInstance>())
+     , errorInstanceHeapCellType(IsoHeapCellType::create<ErrorInstance>())
++    , finalizationRegistryCellType(IsoHeapCellType::create<JSFinalizationRegistry>())
+     , globalLexicalEnvironmentHeapCellType(IsoHeapCellType::create<JSGlobalLexicalEnvironment>())
+     , globalObjectHeapCellType(IsoHeapCellType::create<JSGlobalObject>())
+     , injectedScriptHostSpaceHeapCellType(IsoHeapCellType::create<Inspector::JSInjectedScriptHost>())
+@@ -375,7 +377,7 @@ VM::VM(VMType vmType, HeapType heapType)
+     , clientData(nullptr)
+     , topEntryFrame(nullptr)
+     , topCallFrame(CallFrame::noCaller())
+-    , promiseTimer(PromiseTimer::create(*this))
++    , deferredWorkTimer(DeferredWorkTimer::create(*this))
+     , m_atomStringTable(vmType == Default ? Thread::current().atomStringTable() : new AtomStringTable)
+     , propertyNames(nullptr)
+     , emptyList(new ArgList)
+@@ -575,7 +577,7 @@ VM::~VM()
+     auto destructionLocker = holdLock(s_destructionLock.read());
+     
+     Gigacage::removePrimitiveDisableCallback(primitiveGigacageDisabledCallback, this);
+-    promiseTimer->stopRunningTasks();
++    deferredWorkTimer->stopRunningTasks();
+ #if ENABLE(WEBASSEMBLY)
+     if (Wasm::Worklist* worklist = Wasm::existingWorklistOrNull())
+         worklist->stopAllPlansForContext(wasmContext);
+@@ -1475,6 +1477,7 @@ DYNAMIC_ISO_SUBSPACE_DEFINE_MEMBER_SLOW(weakMapSpace, weakMapHeapCellType.get(),
+ DYNAMIC_ISO_SUBSPACE_DEFINE_MEMBER_SLOW(weakSetSpace, weakSetHeapCellType.get(), JSWeakSet) // Hash:0x4c781b30
+ DYNAMIC_ISO_SUBSPACE_DEFINE_MEMBER_SLOW(weakObjectRefSpace, cellHeapCellType.get(), JSWeakObjectRef) // Hash:0x8ec68f1f
+ DYNAMIC_ISO_SUBSPACE_DEFINE_MEMBER_SLOW(withScopeSpace, cellHeapCellType.get(), JSWithScope)
++DYNAMIC_ISO_SUBSPACE_DEFINE_MEMBER_SLOW(finalizationRegistrySpace, finalizationRegistryCellType.get(), JSFinalizationRegistry)
+ #if JSC_OBJC_API_ENABLED
+ DYNAMIC_ISO_SUBSPACE_DEFINE_MEMBER_SLOW(apiWrapperObjectSpace, apiWrapperObjectHeapCellType.get(), JSCallbackObject<JSAPIWrapperObject>)
+ DYNAMIC_ISO_SUBSPACE_DEFINE_MEMBER_SLOW(objCCallbackFunctionSpace, objCCallbackFunctionHeapCellType.get(), ObjCCallbackFunction) // Hash:0x10f610b8
+diff --git a/Source/JavaScriptCore/runtime/VM.h b/Source/JavaScriptCore/runtime/VM.h
+index b00c215..8c2d57e 100644
+--- a/Source/JavaScriptCore/runtime/VM.h
++++ b/Source/JavaScriptCore/runtime/VM.h
+@@ -158,7 +158,7 @@ class JSWebAssemblyTable;
+ class LLIntOffsetsExtractor;
+ class NativeExecutable;
+ class ObjCCallbackFunction;
+-class PromiseTimer;
++class DeferredWorkTimer;
+ class RegExp;
+ class RegExpCache;
+ class Register;
+@@ -379,6 +379,7 @@ public:
+     std::unique_ptr<IsoHeapCellType> callbackObjectHeapCellType;
+     std::unique_ptr<IsoHeapCellType> dateInstanceHeapCellType;
+     std::unique_ptr<IsoHeapCellType> errorInstanceHeapCellType;
++    std::unique_ptr<IsoHeapCellType> finalizationRegistryCellType;
+     std::unique_ptr<IsoHeapCellType> globalLexicalEnvironmentHeapCellType;
+     std::unique_ptr<IsoHeapCellType> globalObjectHeapCellType;
+     std::unique_ptr<IsoHeapCellType> injectedScriptHostSpaceHeapCellType;
+@@ -553,6 +554,7 @@ public:
+     DYNAMIC_ISO_SUBSPACE_DEFINE_MEMBER(unlinkedFunctionCodeBlockSpace)
+     DYNAMIC_ISO_SUBSPACE_DEFINE_MEMBER(unlinkedModuleProgramCodeBlockSpace)
+     DYNAMIC_ISO_SUBSPACE_DEFINE_MEMBER(unlinkedProgramCodeBlockSpace)
++    DYNAMIC_ISO_SUBSPACE_DEFINE_MEMBER(finalizationRegistrySpace)
+     DYNAMIC_ISO_SUBSPACE_DEFINE_MEMBER(weakObjectRefSpace)
+     DYNAMIC_ISO_SUBSPACE_DEFINE_MEMBER(weakSetSpace)
+     DYNAMIC_ISO_SUBSPACE_DEFINE_MEMBER(weakMapSpace)
+@@ -712,8 +714,8 @@ public:
+     Weak<NativeExecutable> m_slowBoundExecutable;
+     Weak<NativeExecutable> m_slowCanConstructBoundExecutable;
+ 
+-    Ref<PromiseTimer> promiseTimer;
+-    
++    Ref<DeferredWorkTimer> deferredWorkTimer;
++
+     JSCell* currentlyDestructingCallbackObject;
+     const ClassInfo* currentlyDestructingCallbackObjectClassInfo { nullptr };
+ 
+diff --git a/Source/JavaScriptCore/wasm/js/JSWebAssembly.cpp b/Source/JavaScriptCore/wasm/js/JSWebAssembly.cpp
+index 5da696d..af42d8d 100644
+--- a/Source/JavaScriptCore/wasm/js/JSWebAssembly.cpp
++++ b/Source/JavaScriptCore/wasm/js/JSWebAssembly.cpp
+@@ -30,6 +30,7 @@
+ 
+ #include "AuxiliaryBarrierInlines.h"
+ #include "CatchScope.h"
++#include "DeferredWorkTimer.h"
+ #include "Exception.h"
+ #include "JSCBuiltins.h"
+ #include "JSGlobalObjectInlines.h"
+@@ -41,7 +42,6 @@
+ #include "JSWebAssemblyModule.h"
+ #include "ObjectConstructor.h"
+ #include "Options.h"
+-#include "PromiseTimer.h"
+ #include "StrongInlines.h"
+ #include "StructureInlines.h"
+ #include "ThrowScope.h"
+@@ -134,10 +134,10 @@ static void webAssemblyModuleValidateAsyncInternal(JSGlobalObject* globalObject,
+     Vector<Strong<JSCell>> dependencies;
+     dependencies.append(Strong<JSCell>(vm, globalObject));
+ 
+-    vm.promiseTimer->addPendingPromise(vm, promise, WTFMove(dependencies));
++    vm.deferredWorkTimer->addPendingWork(vm, promise, WTFMove(dependencies));
+ 
+     Wasm::Module::validateAsync(&vm.wasmContext, WTFMove(source), createSharedTask<Wasm::Module::CallbackType>([promise, globalObject, &vm] (Wasm::Module::ValidationResult&& result) mutable {
+-        vm.promiseTimer->scheduleWorkSoon(promise, [promise, globalObject, result = WTFMove(result), &vm] () mutable {
++        vm.deferredWorkTimer->scheduleWorkSoon(promise, [promise, globalObject, result = WTFMove(result), &vm] () mutable {
+             auto scope = DECLARE_CATCH_SCOPE(vm);
+             JSValue module = JSWebAssemblyModule::createStub(vm, globalObject, globalObject->webAssemblyModuleStructure(), WTFMove(result));
+             if (UNLIKELY(scope.exception())) {
+@@ -214,11 +214,11 @@ static void instantiate(VM& vm, JSGlobalObject* globalObject, JSPromise* promise
+     // The instance keeps the module alive.
+     dependencies.append(Strong<JSCell>(vm, instance));
+     dependencies.append(Strong<JSCell>(vm, importObject));
+-    vm.promiseTimer->addPendingPromise(vm, promise, WTFMove(dependencies));
++    vm.deferredWorkTimer->addPendingWork(vm, promise, WTFMove(dependencies));
+     // Note: This completion task may or may not get called immediately.
+     module->module().compileAsync(&vm.wasmContext, instance->memoryMode(), createSharedTask<Wasm::CodeBlock::CallbackType>([promise, instance, module, importObject, resolveKind, creationMode, &vm] (Ref<Wasm::CodeBlock>&& refCodeBlock) mutable {
+         RefPtr<Wasm::CodeBlock> codeBlock = WTFMove(refCodeBlock);
+-        vm.promiseTimer->scheduleWorkSoon(promise, [promise, instance, module, importObject, resolveKind, creationMode, &vm, codeBlock = WTFMove(codeBlock)] () mutable {
++        vm.deferredWorkTimer->scheduleWorkSoon(promise, [promise, instance, module, importObject, resolveKind, creationMode, &vm, codeBlock = WTFMove(codeBlock)] () mutable {
+             JSGlobalObject* globalObject = instance->globalObject();
+             resolve(vm, globalObject, promise, instance, module, importObject, codeBlock.releaseNonNull(), resolveKind, creationMode);
+         });
+@@ -233,13 +233,13 @@ static void compileAndInstantiate(VM& vm, JSGlobalObject* globalObject, JSPromis
+     Vector<Strong<JSCell>> dependencies;
+     dependencies.append(Strong<JSCell>(vm, importObject));
+     dependencies.append(Strong<JSCell>(vm, moduleKeyCell));
+-    vm.promiseTimer->addPendingPromise(vm, promise, WTFMove(dependencies));
++    vm.deferredWorkTimer->addPendingWork(vm, promise, WTFMove(dependencies));
+ 
+     Vector<uint8_t> source = createSourceBufferFromValue(vm, globalObject, buffer);
+     RETURN_IF_EXCEPTION(scope, reject(globalObject, scope, promise));
+ 
+     Wasm::Module::validateAsync(&vm.wasmContext, WTFMove(source), createSharedTask<Wasm::Module::CallbackType>([promise, importObject, moduleKeyCell, globalObject, resolveKind, creationMode, &vm] (Wasm::Module::ValidationResult&& result) mutable {
+-        vm.promiseTimer->scheduleWorkSoon(promise, [promise, importObject, moduleKeyCell, globalObject, result = WTFMove(result), resolveKind, creationMode, &vm] () mutable {
++        vm.deferredWorkTimer->scheduleWorkSoon(promise, [promise, importObject, moduleKeyCell, globalObject, result = WTFMove(result), resolveKind, creationMode, &vm] () mutable {
+             auto scope = DECLARE_CATCH_SCOPE(vm);
+             JSWebAssemblyModule* module = JSWebAssemblyModule::createStub(vm, globalObject, globalObject->webAssemblyModuleStructure(), WTFMove(result));
+             if (UNLIKELY(scope.exception()))
+@@ -268,10 +268,10 @@ static void webAssemblyModuleInstantinateAsyncInternal(JSGlobalObject* globalObj
+     Vector<Strong<JSCell>> dependencies;
+     dependencies.append(Strong<JSCell>(vm, importObject));
+     dependencies.append(Strong<JSCell>(vm, globalObject));
+-    vm.promiseTimer->addPendingPromise(vm, promise, WTFMove(dependencies));
++    vm.deferredWorkTimer->addPendingWork(vm, promise, WTFMove(dependencies));
+ 
+     Wasm::Module::validateAsync(&vm.wasmContext, WTFMove(source), createSharedTask<Wasm::Module::CallbackType>([promise, importObject, globalObject, &vm] (Wasm::Module::ValidationResult&& result) mutable {
+-        vm.promiseTimer->scheduleWorkSoon(promise, [promise, importObject, globalObject, result = WTFMove(result), &vm] () mutable {
++        vm.deferredWorkTimer->scheduleWorkSoon(promise, [promise, importObject, globalObject, result = WTFMove(result), &vm] () mutable {
+             auto scope = DECLARE_CATCH_SCOPE(vm);
+             JSWebAssemblyModule* module = JSWebAssemblyModule::createStub(vm, globalObject, globalObject->webAssemblyModuleStructure(), WTFMove(result));
+             if (UNLIKELY(scope.exception()))
+@@ -339,7 +339,7 @@ EncodedJSValue JSC_HOST_CALL webAssemblyCompileStreamingInternal(JSGlobalObject*
+ 
+     Vector<Strong<JSCell>> dependencies;
+     dependencies.append(Strong<JSCell>(vm, globalObject));
+-    vm.promiseTimer->addPendingPromise(vm, promise, WTFMove(dependencies));
++    vm.deferredWorkTimer->addPendingWork(vm, promise, WTFMove(dependencies));
+ 
+     if (globalObject->globalObjectMethodTable()->compileStreaming)
+         globalObject->globalObjectMethodTable()->compileStreaming(globalObject, promise, callFrame->argument(0));
+@@ -372,7 +372,7 @@ EncodedJSValue JSC_HOST_CALL webAssemblyInstantiateStreamingInternal(JSGlobalObj
+                 Vector<Strong<JSCell>> dependencies;
+                 dependencies.append(Strong<JSCell>(vm, globalObject));
+                 dependencies.append(Strong<JSCell>(vm, importObject));
+-                vm.promiseTimer->addPendingPromise(vm, promise, WTFMove(dependencies));
++                vm.deferredWorkTimer->addPendingWork(vm, promise, WTFMove(dependencies));
+ 
+                 // FIXME: <http://webkit.org/b/184888> if there's an importObject and it contains a Memory, then we can compile the module with the right memory type (fast or not) by looking at the memory's type.
+                 globalObject->globalObjectMethodTable()->instantiateStreaming(globalObject, promise, callFrame->argument(0), importObject);
+diff --git a/Source/JavaScriptCore/wasm/js/JSWebAssemblyCodeBlock.h b/Source/JavaScriptCore/wasm/js/JSWebAssemblyCodeBlock.h
+index 48949bf..2e56b4d 100644
+--- a/Source/JavaScriptCore/wasm/js/JSWebAssemblyCodeBlock.h
++++ b/Source/JavaScriptCore/wasm/js/JSWebAssemblyCodeBlock.h
+@@ -1,5 +1,5 @@
+ /*
+- * Copyright (C) 2017-2019 Apple Inc. All rights reserved.
++ * Copyright (C) 2017-2020 Apple Inc. All rights reserved.
+  *
+  * Redistribution and use in source and binary forms, with or without
+  * modification, are permitted provided that the following conditions
+@@ -28,8 +28,8 @@
+ #if ENABLE(WEBASSEMBLY)
+ 
+ #include "CallLinkInfo.h"
++#include "DeferredWorkTimer.h"
+ #include "JSCast.h"
+-#include "PromiseTimer.h"
+ #include "Structure.h"
+ #include "WasmCallee.h"
+ #include "WasmFormat.h"
+diff --git a/Source/WebCore/bindings/js/JSDOMGlobalObject.cpp b/Source/WebCore/bindings/js/JSDOMGlobalObject.cpp
+index 63839d1..db43b03 100644
+--- a/Source/WebCore/bindings/js/JSDOMGlobalObject.cpp
++++ b/Source/WebCore/bindings/js/JSDOMGlobalObject.cpp
+@@ -233,6 +233,11 @@ void JSDOMGlobalObject::promiseRejectionTracker(JSGlobalObject* jsGlobalObject,
+     }
+ }
+ 
++void JSDOMGlobalObject::reportUncaughtExceptionAtEventLoop(JSGlobalObject* jsGlobalObject, JSC::Exception* exception)
++{
++    reportException(jsGlobalObject, exception);
++}
++
+ JSDOMGlobalObject& callerGlobalObject(JSGlobalObject& lexicalGlobalObject, CallFrame& callFrame)
+ {
+     class GetCallerGlobalObjectFunctor {
+diff --git a/Source/WebCore/bindings/js/JSDOMGlobalObject.h b/Source/WebCore/bindings/js/JSDOMGlobalObject.h
+index d29858c..73867d6 100644
+--- a/Source/WebCore/bindings/js/JSDOMGlobalObject.h
++++ b/Source/WebCore/bindings/js/JSDOMGlobalObject.h
+@@ -79,6 +79,7 @@ public:
+ 
+     JSBuiltinInternalFunctions& builtinInternalFunctions() { return m_builtinInternalFunctions; }
+ 
++    static void reportUncaughtExceptionAtEventLoop(JSGlobalObject*, JSC::Exception*);
+ 
+ public:
+     ~JSDOMGlobalObject();
+diff --git a/Source/WebCore/bindings/js/JSDOMWindowBase.cpp b/Source/WebCore/bindings/js/JSDOMWindowBase.cpp
+index 48fd006..5bf798b 100644
+--- a/Source/WebCore/bindings/js/JSDOMWindowBase.cpp
++++ b/Source/WebCore/bindings/js/JSDOMWindowBase.cpp
+@@ -48,10 +48,10 @@
+ #include "Settings.h"
+ #include "WebCoreJSClientData.h"
+ #include <JavaScriptCore/CodeBlock.h>
++#include <JavaScriptCore/DeferredWorkTimer.h>
+ #include <JavaScriptCore/JSInternalPromise.h>
+ #include <JavaScriptCore/JSWebAssembly.h>
+ #include <JavaScriptCore/Microtask.h>
+-#include <JavaScriptCore/PromiseTimer.h>
+ #include <JavaScriptCore/StrongInlines.h>
+ #include <wtf/Language.h>
+ #include <wtf/MainThread.h>
+@@ -78,6 +78,7 @@ const GlobalObjectMethodTable JSDOMWindowBase::s_globalObjectMethodTable = {
+     &moduleLoaderCreateImportMetaProperties,
+     &moduleLoaderEvaluate,
+     &promiseRejectionTracker,
++    &reportUncaughtExceptionAtEventLoop,
+     &defaultLanguage,
+ #if ENABLE(WEBASSEMBLY)
+     &compileStreaming,
+@@ -439,8 +440,8 @@ void JSDOMWindowBase::compileStreaming(JSC::JSGlobalObject* globalObject, JSC::J
+ 
+     VM& vm = globalObject->vm();
+ 
+-    ASSERT(vm.promiseTimer->hasPendingPromise(promise));
+-    ASSERT(vm.promiseTimer->hasDependancyInPendingPromise(promise, globalObject));
++    ASSERT(vm.deferredWorkTimer->hasPendingWork(promise));
++    ASSERT(vm.deferredWorkTimer->hasDependancyInPendingWork(promise, globalObject));
+ 
+     if (auto inputResponse = JSFetchResponse::toWrapped(vm, source)) {
+         handleResponseOnStreamingAction(globalObject, inputResponse, promise, [promise] (JSC::JSGlobalObject* lexicalGlobalObject, const char* data, size_t byteSize) mutable {
+@@ -457,9 +458,9 @@ void JSDOMWindowBase::instantiateStreaming(JSC::JSGlobalObject* globalObject, JS
+ 
+     VM& vm = globalObject->vm();
+ 
+-    ASSERT(vm.promiseTimer->hasPendingPromise(promise));
+-    ASSERT(vm.promiseTimer->hasDependancyInPendingPromise(promise, globalObject));
+-    ASSERT(vm.promiseTimer->hasDependancyInPendingPromise(promise, importedObject));
++    ASSERT(vm.deferredWorkTimer->hasPendingWork(promise));
++    ASSERT(vm.deferredWorkTimer->hasDependancyInPendingWork(promise, globalObject));
++    ASSERT(vm.deferredWorkTimer->hasDependancyInPendingWork(promise, importedObject));
+ 
+     if (auto inputResponse = JSFetchResponse::toWrapped(vm, source)) {
+         handleResponseOnStreamingAction(globalObject, inputResponse, promise, [promise, importedObject] (JSC::JSGlobalObject* lexicalGlobalObject, const char* data, size_t byteSize) mutable {
+diff --git a/Source/WebCore/bindings/js/JSRemoteDOMWindowBase.cpp b/Source/WebCore/bindings/js/JSRemoteDOMWindowBase.cpp
+index 49df439..dce7382 100644
+--- a/Source/WebCore/bindings/js/JSRemoteDOMWindowBase.cpp
++++ b/Source/WebCore/bindings/js/JSRemoteDOMWindowBase.cpp
+@@ -47,6 +47,7 @@ const GlobalObjectMethodTable JSRemoteDOMWindowBase::s_globalObjectMethodTable =
+     nullptr, // moduleLoaderCreateImportMetaProperties
+     nullptr, // moduleLoaderEvaluate
+     nullptr, // promiseRejectionTracker
++    nullptr, // reportUncaughtExceptionAtEventLoop
+     nullptr, // defaultLanguage
+     nullptr, // compileStreaming
+     nullptr, // instantiateStreaming
+diff --git a/Source/WebCore/bindings/js/JSWorkerGlobalScopeBase.cpp b/Source/WebCore/bindings/js/JSWorkerGlobalScopeBase.cpp
+index 5376e80..c44f2fb 100644
+--- a/Source/WebCore/bindings/js/JSWorkerGlobalScopeBase.cpp
++++ b/Source/WebCore/bindings/js/JSWorkerGlobalScopeBase.cpp
+@@ -65,6 +65,7 @@ const GlobalObjectMethodTable JSWorkerGlobalScopeBase::s_globalObjectMethodTable
+     nullptr, // moduleLoaderCreateImportMetaProperties
+     nullptr, // moduleLoaderEvaluate
+     &promiseRejectionTracker,
++    &reportUncaughtExceptionAtEventLoop,
+     &defaultLanguage,
+     nullptr, // compileStreaming
+     nullptr, // instantiateStreaming
+diff --git a/Source/WebCore/bindings/js/JSWorkletGlobalScopeBase.cpp b/Source/WebCore/bindings/js/JSWorkletGlobalScopeBase.cpp
+index 0965a86..b14b815 100644
+--- a/Source/WebCore/bindings/js/JSWorkletGlobalScopeBase.cpp
++++ b/Source/WebCore/bindings/js/JSWorkletGlobalScopeBase.cpp
+@@ -57,6 +57,7 @@ const GlobalObjectMethodTable JSWorkletGlobalScopeBase::s_globalObjectMethodTabl
+     nullptr, // moduleLoaderCreateImportMetaProperties
+     nullptr, // moduleLoaderEvaluate
+     &promiseRejectionTracker,
++    &reportUncaughtExceptionAtEventLoop,
+     &defaultLanguage,
+     nullptr, // compileStreaming
+     nullptr, // instantiateStreaming
+diff --git a/Source/WebCore/bindings/js/WorkerScriptController.cpp b/Source/WebCore/bindings/js/WorkerScriptController.cpp
+index 931cee7..716b1a6 100644
+--- a/Source/WebCore/bindings/js/WorkerScriptController.cpp
++++ b/Source/WebCore/bindings/js/WorkerScriptController.cpp
+@@ -37,12 +37,12 @@
+ #include "WorkerConsoleClient.h"
+ #include "WorkerGlobalScope.h"
+ #include <JavaScriptCore/Completion.h>
++#include <JavaScriptCore/DeferredWorkTimer.h>
+ #include <JavaScriptCore/Exception.h>
+ #include <JavaScriptCore/ExceptionHelpers.h>
+ #include <JavaScriptCore/GCActivityCallback.h>
+ #include <JavaScriptCore/JSCInlines.h>
+ #include <JavaScriptCore/JSLock.h>
+-#include <JavaScriptCore/PromiseTimer.h>
+ #include <JavaScriptCore/StrongInlines.h>
+ 
+ namespace WebCore {
+@@ -252,7 +252,7 @@ void WorkerScriptController::addTimerSetNotification(JSC::JSRunLoopTimer::TimerN
+ 
+     processTimer(m_vm->heap.fullActivityCallback());
+     processTimer(m_vm->heap.edenActivityCallback());
+-    processTimer(m_vm->promiseTimer.ptr());
++    processTimer(m_vm->deferredWorkTimer.ptr());
+ }
+ 
+ void WorkerScriptController::removeTimerSetNotification(JSC::JSRunLoopTimer::TimerNotificationCallback callback)
+@@ -265,7 +265,7 @@ void WorkerScriptController::removeTimerSetNotification(JSC::JSRunLoopTimer::Tim
+ 
+     processTimer(m_vm->heap.fullActivityCallback());
+     processTimer(m_vm->heap.edenActivityCallback());
+-    processTimer(m_vm->promiseTimer.ptr());
++    processTimer(m_vm->deferredWorkTimer.ptr());
+ }
+ 
+ void WorkerScriptController::attachDebugger(JSC::Debugger* debugger)
+diff --git a/Source/WebCore/workers/WorkerRunLoop.cpp b/Source/WebCore/workers/WorkerRunLoop.cpp
+index ec07ac4..66ecd53 100644
+--- a/Source/WebCore/workers/WorkerRunLoop.cpp
++++ b/Source/WebCore/workers/WorkerRunLoop.cpp
+@@ -38,7 +38,6 @@
+ #include "WorkerRunLoop.h"
+ #include "WorkerGlobalScope.h"
+ #include "WorkerThread.h"
+-#include <JavaScriptCore/PromiseTimer.h>
+ 
+ #if USE(GLIB)
+ #include <glib.h>
+diff --git a/Source/WebCore/worklets/WorkletScriptController.cpp b/Source/WebCore/worklets/WorkletScriptController.cpp
+index 59e60c5..ff1f64e 100644
+--- a/Source/WebCore/worklets/WorkletScriptController.cpp
++++ b/Source/WebCore/worklets/WorkletScriptController.cpp
+@@ -37,11 +37,11 @@
+ #include "WorkletConsoleClient.h"
+ 
+ #include <JavaScriptCore/Completion.h>
++#include <JavaScriptCore/DeferredWorkTimer.h>
+ #include <JavaScriptCore/Exception.h>
+ #include <JavaScriptCore/ExceptionHelpers.h>
+ #include <JavaScriptCore/GCActivityCallback.h>
+ #include <JavaScriptCore/JSLock.h>
+-#include <JavaScriptCore/PromiseTimer.h>
+ #include <JavaScriptCore/StrongInlines.h>
+ 
+ namespace WebCore {

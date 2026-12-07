@@ -1,0 +1,385 @@
+--- a/Source/WebCore/html/HTMLButtonElement.cpp
++++ b/Source/WebCore/html/HTMLButtonElement.cpp
+@@ -134,7 +134,7 @@
+             if (auto currentForm = form()) {
+                 if (m_type == SUBMIT) {
+                     SetForScope<bool> activatedSubmitState(m_isActivatedSubmit, true);
+-                    currentForm->prepareForSubmission(event);
++                    currentForm->submitIfPossible(&event);
+                 }
+ 
+                 if (m_type == RESET)
+@@ -233,4 +233,9 @@
+     return m_type == SUBMIT && HTMLFormControlElement::computeWillValidate();
+ }
+ 
++bool HTMLButtonElement::isSubmitButton() const
++{
++    return m_type == SUBMIT;
++}
++
+ } // namespace
+--- a/Source/WebCore/html/HTMLButtonElement.h
++++ b/Source/WebCore/html/HTMLButtonElement.h
+@@ -76,6 +76,8 @@
+     bool isOptionalFormControl() const final { return true; }
+     bool computeWillValidate() const final;
+ 
++    bool isSubmitButton() const final;
++
+     Type m_type;
+     bool m_isActivatedSubmit;
+ };
+--- a/Source/WebCore/html/HTMLFormControlElement.h
++++ b/Source/WebCore/html/HTMLFormControlElement.h
+@@ -123,6 +123,8 @@
+ 
+     WEBCORE_EXPORT AutofillData autofillData() const;
+ 
++    virtual bool isSubmitButton() const { return false; }
++
+     using Node::ref;
+     using Node::deref;
+ 
+--- a/Source/WebCore/html/HTMLFormElement.cpp
++++ b/Source/WebCore/html/HTMLFormElement.cpp
+@@ -215,7 +215,7 @@
+ 
+     // Older iOS apps using WebViews expect the behavior of auto submitting multi-input forms.
+     if (fromImplicitSubmissionTrigger && (submissionTriggerCount == 1 || document().settings().allowMultiElementImplicitSubmission()))
+-        prepareForSubmission(event);
++        submitIfPossible(&event);
+ }
+ 
+ bool HTMLFormElement::validateInteractively()
+@@ -258,7 +258,7 @@
+     return false;
+ }
+ 
+-void HTMLFormElement::prepareForSubmission(Event& event)
++void HTMLFormElement::submitIfPossible(Event* event, HTMLFormControlElement* submitter, FormSubmissionTrigger trigger)
+ {
+     if (!isConnected())
+         return;
+@@ -273,7 +273,7 @@
+     bool shouldValidate = document().page() && document().page()->settings().interactiveFormValidationEnabled() && !noValidate();
+ 
+     if (shouldValidate) {
+-        auto submitElement = findSubmitButton(&event);
++        auto submitElement = makeRefPtr(submitter ? submitter : findSubmitter(event));
+         if (submitElement && submitElement->formNoValidate())
+             shouldValidate = false;
+     }
+@@ -284,7 +284,7 @@
+         return;
+     }
+ 
+-    auto targetFrame = frame->loader().findFrameForNavigation(effectiveTarget(&event), &document());
++    auto targetFrame = frame->loader().findFrameForNavigation(effectiveTarget(event, submitter), &document());
+     if (!targetFrame)
+         targetFrame = frame.get();
+     auto formState = FormState::create(*this, textFieldValues(), document(), NotSubmittedByJavaScript);
+@@ -302,7 +302,7 @@
+     m_isSubmittingOrPreparingForSubmission = false;
+ 
+     if (m_shouldSubmit)
+-        submit(&event, true, true, NotSubmittedByJavaScript);
++        submit(event, trigger == NotSubmittedByJavaScript, trigger == NotSubmittedByJavaScript || UserGestureIndicator::processingUserGesture(), trigger, submitter);
+ }
+ 
+ void HTMLFormElement::submit()
+@@ -313,6 +313,30 @@
+ void HTMLFormElement::submitFromJavaScript()
+ {
+     submit(nullptr, false, UserGestureIndicator::processingUserGesture(), SubmittedByJavaScript);
++}
++
++ExceptionOr<void> HTMLFormElement::requestSubmit(HTMLElement* submitter)
++{
++    // Update layout before processing form actions in case the style changes
++    // the form or button relationships.
++    Ref<HTMLFormElement> protectedThis(*this);
++    RefPtr<HTMLElement> protectedSubmitter(submitter);
++    document().updateLayoutIgnorePendingStylesheets();
++
++    RefPtr<HTMLFormControlElement> control;
++    if (protectedSubmitter) {
++        // https://html.spec.whatwg.org/multipage/forms.html#dom-form-requestsubmit
++        if (!is<HTMLFormControlElement>(submitter))
++            return Exception { TypeError };
++        control = downcast<HTMLFormControlElement>(submitter);
++        if (!control->isSubmitButton())
++            return Exception { TypeError };
++        if (control->form() != this)
++            return Exception { NotFoundError };
++    }
++
++    submitIfPossible(nullptr, control.get(), SubmittedByJavaScript);
++    return { };
+ }
+ 
+ StringPairVector HTMLFormElement::textFieldValues() const
+@@ -331,8 +355,30 @@
+     return result;
+ }
+ 
+-void HTMLFormElement::submit(Event* event, bool activateSubmitButton, bool processingUserGesture, FormSubmissionTrigger formSubmissionTrigger)
+-{
++RefPtr<HTMLFormControlElement> HTMLFormElement::findSubmitButton(HTMLFormControlElement* submitter, bool needButtonActivation)
++{
++    if (submitter)
++        return submitter;
++    if (!needButtonActivation)
++        return nullptr;
++    RefPtr<HTMLFormControlElement> firstSuccessfulSubmitButton;
++    for (auto& associatedElement : m_associatedElements) {
++        if (!is<HTMLFormControlElement>(*associatedElement))
++            continue;
++        auto& control = downcast<HTMLFormControlElement>(*associatedElement);
++        if (control.isActivatedSubmit())
++            return nullptr;
++        if (!firstSuccessfulSubmitButton && control.isSuccessfulSubmitButton())
++            firstSuccessfulSubmitButton = &control;
++    }
++    return firstSuccessfulSubmitButton;
++}
++
++void HTMLFormElement::submit(Event* event, bool activateSubmitButton, bool processingUserGesture, FormSubmissionTrigger trigger, HTMLFormControlElement* submitter)
++{
++    if (!isConnected())
++        return;
++
+     RefPtr<FrameView> view = document().view();
+     RefPtr<Frame> frame = document().frame();
+     if (!view || !frame)
+@@ -346,34 +392,20 @@
+     m_isSubmittingOrPreparingForSubmission = true;
+     m_wasUserSubmitted = processingUserGesture;
+ 
+-    RefPtr<HTMLFormControlElement> firstSuccessfulSubmitButton;
+-    bool needButtonActivation = activateSubmitButton; // do we need to activate a submit button?
+-
+-    for (auto& associatedElement : m_associatedElements) {
+-        if (!is<HTMLFormControlElement>(*associatedElement))
+-            continue;
+-        if (needButtonActivation) {
+-            HTMLFormControlElement& control = downcast<HTMLFormControlElement>(*associatedElement);
+-            if (control.isActivatedSubmit())
+-                needButtonActivation = false;
+-            else if (!firstSuccessfulSubmitButton && control.isSuccessfulSubmitButton())
+-                firstSuccessfulSubmitButton = &control;
+-        }
+-    }
+-
+-    if (needButtonActivation && firstSuccessfulSubmitButton)
++    auto firstSuccessfulSubmitButton = findSubmitButton(submitter, activateSubmitButton);
++    if (firstSuccessfulSubmitButton)
+         firstSuccessfulSubmitButton->setActivatedSubmit(true);
+ 
+     auto protectedThis = makeRef(*this); // Form submission can execute arbitary JavaScript.
+ 
+     auto shouldLockHistory = processingUserGesture ? LockHistory::No : LockHistory::Yes;
+-    auto formSubmission = FormSubmission::create(*this, m_attributes, event, shouldLockHistory, formSubmissionTrigger);
++    auto formSubmission = FormSubmission::create(*this, submitter, m_attributes, event, shouldLockHistory, trigger);
+     if (m_plannedFormSubmission)
+         m_plannedFormSubmission->cancel();
+     m_plannedFormSubmission = makeWeakPtr(formSubmission.get());
+     frame->loader().submitForm(WTFMove(formSubmission));
+ 
+-    if (needButtonActivation && firstSuccessfulSubmitButton)
++    if (firstSuccessfulSubmitButton)
+         firstSuccessfulSubmitButton->setActivatedSubmit(false);
+ 
+     m_shouldSubmit = false;
+@@ -664,10 +696,10 @@
+     return attributeWithoutSynchronization(targetAttr);
+ }
+ 
+-String HTMLFormElement::effectiveTarget(const Event* event) const
+-{
+-    if (auto* submitButton = findSubmitButton(event)) {
+-        auto targetValue = submitButton->attributeWithoutSynchronization(formtargetAttr);
++String HTMLFormElement::effectiveTarget(const Event* event, HTMLFormControlElement* overrideSubmitter) const
++{
++    if (auto submitter = makeRefPtr(overrideSubmitter ? overrideSubmitter : findSubmitter(event))) {
++        auto targetValue = submitter->attributeWithoutSynchronization(formtargetAttr);
+         if (!targetValue.isNull())
+             return targetValue;
+     }
+@@ -684,7 +716,7 @@
+     return m_wasUserSubmitted;
+ }
+ 
+-HTMLFormControlElement* HTMLFormElement::findSubmitButton(const Event* event) const
++HTMLFormControlElement* HTMLFormElement::findSubmitter(const Event* event) const
+ {
+     if (!event || !is<Node>(event->target()))
+         return nullptr;
+@@ -758,7 +790,7 @@
+     Ref<HTMLFormElement> protectedThis(*this);
+ 
+     // Update layout before processing form actions in case the style changes
+-    // the Form or button relationships.
++    // the form or button relationships.
+     document().updateLayoutIgnorePendingStylesheets();
+ 
+     return validateInteractively();
+--- a/Source/WebCore/html/HTMLFormElement.h
++++ b/Source/WebCore/html/HTMLFormElement.h
+@@ -77,9 +77,10 @@
+     void registerImgElement(HTMLImageElement*);
+     void removeImgElement(HTMLImageElement*);
+ 
+-    void prepareForSubmission(Event&); // FIXME: This function doesn't only prepare, it sometimes calls submit() itself.
++    void submitIfPossible(Event*, HTMLFormControlElement* = nullptr, FormSubmissionTrigger = NotSubmittedByJavaScript);
+     WEBCORE_EXPORT void submit();
+     void submitFromJavaScript();
++    ExceptionOr<void> requestSubmit(HTMLElement* submitter);
+     WEBCORE_EXPORT void reset();
+ 
+     void setDemoted(bool demoted) { m_wasDemoted = demoted; }
+@@ -101,11 +102,11 @@
+     WEBCORE_EXPORT void setMethod(const String&);
+ 
+     String target() const final;
+-    String effectiveTarget(const Event*) const;
++    String effectiveTarget(const Event*, HTMLFormControlElement* submitter) const;
+ 
+     bool wasUserSubmitted() const;
+ 
+-    HTMLFormControlElement* findSubmitButton(const Event*) const;
++    HTMLFormControlElement* findSubmitter(const Event*) const;
+ 
+     HTMLFormControlElement* defaultButton() const;
+     void resetDefaultButton();
+@@ -142,7 +143,7 @@
+ 
+     void copyNonAttributePropertiesFromElement(const Element&) final;
+ 
+-    void submit(Event*, bool activateSubmitButton, bool processingUserGesture, FormSubmissionTrigger);
++    void submit(Event*, bool activateSubmitButton, bool processingUserGesture, FormSubmissionTrigger, HTMLFormControlElement* submitter = nullptr);
+ 
+     unsigned formElementIndexWithFormAttribute(Element*, unsigned rangeStart, unsigned rangeEnd);
+     unsigned formElementIndex(FormAssociatedElement*);
+@@ -165,6 +166,8 @@
+     bool matchesInvalidPseudoClass() const final;
+ 
+     void resetAssociatedFormControlElements();
++
++    RefPtr<HTMLFormControlElement> findSubmitButton(HTMLFormControlElement* submitter, bool needButtonActivation);
+ 
+     FormSubmission::Attributes m_attributes;
+     HashMap<AtomString, WeakPtr<HTMLElement>> m_pastNamesMap;
+--- a/Source/WebCore/html/HTMLFormElement.idl
++++ b/Source/WebCore/html/HTMLFormElement.idl
+@@ -39,6 +39,7 @@
+     getter (RadioNodeList or Element)? (DOMString name);
+ 
+     [ImplementedAs=submitFromJavaScript] void submit();
++    [MayThrowException] void requestSubmit(optional HTMLElement? submitter);
+     [CEReactions=NotNeeded] void reset();
+     boolean checkValidity();
+     [EnabledAtRuntime=InteractiveFormValidation] boolean reportValidity();
+--- a/Source/WebCore/html/HTMLInputElement.h
++++ b/Source/WebCore/html/HTMLInputElement.h
+@@ -121,7 +121,7 @@
+     WEBCORE_EXPORT bool isFileUpload() const;
+     bool isImageButton() const;
+     WEBCORE_EXPORT bool isNumberField() const;
+-    bool isSubmitButton() const;
++    bool isSubmitButton() const final;
+     WEBCORE_EXPORT bool isTelephoneField() const;
+     WEBCORE_EXPORT bool isURLField() const;
+     WEBCORE_EXPORT bool isDateField() const;
+--- a/Source/WebCore/html/ImageInputType.cpp
++++ b/Source/WebCore/html/ImageInputType.cpp
+@@ -108,7 +108,7 @@
+     protectedElement->document().updateLayoutIgnorePendingStylesheets();
+ 
+     if (auto currentForm = protectedElement->form())
+-        currentForm->prepareForSubmission(event); // Event handlers can run.
++        currentForm->submitIfPossible(&event); // Event handlers can run.
+ 
+     protectedElement->setActivatedSubmit(false);
+     event.setDefaultHandled();
+--- a/Source/WebCore/html/ImageInputType.h
++++ b/Source/WebCore/html/ImageInputType.h
+@@ -58,7 +58,7 @@
+     unsigned height() const final;
+     unsigned width() const final;
+ 
+-    IntPoint m_clickLocation; // Valid only during HTMLFormElement::prepareForSubmission().
++    IntPoint m_clickLocation; // Valid only during HTMLFormElement::submitIfPossible().
+ };
+ 
+ } // namespace WebCore
+--- a/Source/WebCore/html/SubmitInputType.cpp
++++ b/Source/WebCore/html/SubmitInputType.cpp
+@@ -74,8 +74,8 @@
+     protectedElement->document().updateLayoutIgnorePendingStylesheets();
+ 
+     protectedElement->setActivatedSubmit(true);
+-    if (auto currentForm = protectedElement->form())
+-        currentForm->prepareForSubmission(event); // Event handlers can run.
++    if (auto currentForm = makeRefPtr(protectedElement->form()))
++        currentForm->submitIfPossible(&event); // Event handlers can run.
+     protectedElement->setActivatedSubmit(false);
+     event.setDefaultHandled();
+ }
+--- a/Source/WebCore/loader/FormSubmission.cpp
++++ b/Source/WebCore/loader/FormSubmission.cpp
+@@ -142,19 +142,20 @@
+     return document.textEncoding();
+ }
+ 
+-Ref<FormSubmission> FormSubmission::create(HTMLFormElement& form, const Attributes& attributes, Event* event, LockHistory lockHistory, FormSubmissionTrigger trigger)
++Ref<FormSubmission> FormSubmission::create(HTMLFormElement& form, HTMLFormControlElement* overrideSubmitter, const Attributes& attributes, Event* event, LockHistory lockHistory, FormSubmissionTrigger trigger)
+ {
+     auto copiedAttributes = attributes;
+ 
+-    if (auto* submitButton = form.findSubmitButton(event)) {
++    auto submitter = makeRefPtr(overrideSubmitter ? overrideSubmitter : form.findSubmitter(event));
++    if (submitter) {
+         AtomString attributeValue;
+-        if (!(attributeValue = submitButton->attributeWithoutSynchronization(formactionAttr)).isNull())
++        if (!(attributeValue = submitter->attributeWithoutSynchronization(formactionAttr)).isNull())
+             copiedAttributes.parseAction(attributeValue);
+-        if (!(attributeValue = submitButton->attributeWithoutSynchronization(formenctypeAttr)).isNull())
++        if (!(attributeValue = submitter->attributeWithoutSynchronization(formenctypeAttr)).isNull())
+             copiedAttributes.updateEncodingType(attributeValue);
+-        if (!(attributeValue = submitButton->attributeWithoutSynchronization(formmethodAttr)).isNull())
++        if (!(attributeValue = submitter->attributeWithoutSynchronization(formmethodAttr)).isNull())
+             copiedAttributes.updateMethodType(attributeValue);
+-        if (!(attributeValue = submitButton->attributeWithoutSynchronization(formtargetAttr)).isNull())
++        if (!(attributeValue = submitter->attributeWithoutSynchronization(formtargetAttr)).isNull())
+             copiedAttributes.setTarget(attributeValue);
+     }
+     
+@@ -214,7 +215,7 @@
+ 
+     auto formState = FormState::create(form, WTFMove(formValues), document, trigger);
+ 
+-    return adoptRef(*new FormSubmission(copiedAttributes.method(), actionURL, form.effectiveTarget(event), encodingType, WTFMove(formState), formData.releaseNonNull(), boundary, lockHistory, event));
++    return adoptRef(*new FormSubmission(copiedAttributes.method(), actionURL, form.effectiveTarget(event, submitter.get()), encodingType, WTFMove(formState), formData.releaseNonNull(), boundary, lockHistory, event));
+ }
+ 
+ URL FormSubmission::requestURL() const
+--- a/Source/WebCore/loader/FormSubmission.h
++++ b/Source/WebCore/loader/FormSubmission.h
+@@ -40,6 +40,7 @@
+ class Event;
+ class FormData;
+ class FrameLoadRequest;
++class HTMLFormControlElement;
+ 
+ class FormSubmission : public RefCounted<FormSubmission>, public CanMakeWeakPtr<FormSubmission> {
+ public:
+@@ -75,7 +76,7 @@
+         String m_acceptCharset;
+     };
+ 
+-    static Ref<FormSubmission> create(HTMLFormElement&, const Attributes&, Event*, LockHistory, FormSubmissionTrigger);
++    static Ref<FormSubmission> create(HTMLFormElement&, HTMLFormControlElement* overrideSubmitter, const Attributes&, Event*, LockHistory, FormSubmissionTrigger);
+ 
+     void populateFrameLoadRequest(FrameLoadRequest&);
+     URL requestURL() const;

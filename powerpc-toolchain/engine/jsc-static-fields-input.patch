@@ -1,0 +1,1840 @@
+From 7e7b6c745f6406fcb30aeeb1b23df4b1d53e6f0f Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Xan=20L=C3=B3pez?= <xan@igalia.com>
+Date: Thu, 16 Apr 2020 18:21:13 +0200
+Subject: [PATCH] [JSC] Add support for static public class fields
+ https://bugs.webkit.org/show_bug.cgi?id=194095
+
+Reviewed by NOBODY (OOPS!).
+
+JSTests:
+
+Enable static public fields, and import new stress tests from the
+V8 project. Also split the support code into a separate file
+(harmony-support.js) to avoid duplication.
+
+* test262/config.yaml: enable static public fields.
+* stress/class-fields-harmony.js:
+* stress/class-fields-static-harmony.js: Added.
+(load.C):
+(load):
+(assertEquals.C.hasOwnProperty):
+(assertEquals.C):
+(assertEquals):
+(assertEquals.C.d):
+(assertEquals.C.e):
+(assertEquals.C.c):
+(assertEquals.let.d):
+(C):
+(C.c.A):
+(C.c):
+(C.c.C):
+(assertEquals.B.set d):
+(assertEquals.B):
+(assertEquals.C.run):
+(x.):
+(x.C.run):
+(x.C):
+(x):
+(prototype.x):
+(prototype.x.C.prototype.run):
+(prototype.x.C.run):
+(prototype.x.C):
+(y.):
+(y.C.prototype.run):
+(y.C.run):
+(y.C):
+(y):
+(prototype.y.C):
+(prototype.y.D):
+(assertEquals.C.prototype.hasOwnProperty):
+(assertEquals.X.p):
+(assertEquals.X):
+(X.t):
+(X):
+* stress/harmony-support.js: Added.
+(classOf):
+(deepObjectEquals):
+(deepEquals):
+(fail):
+(assertInstanceof):
+(assertEquals):
+(assertNotEquals):
+(assertTrue):
+(assertFalse):
+(assertThrows):
+
+Source/JavaScriptCore:
+
+Add support for static public class fields. We can reuse most of
+the existing machinery available for instance fields, with a
+couple of issues that merit special comment:
+
+Static fields are initialized, like instance fields, with a
+synthetic function. This is done to allow us to trivially follow
+the scoping rules in the spec. As it happens with instance fields
+this could be inlined in a future patch.
+
+The way we store computed property keys needs to be
+modified. Before we assumed the source code order would be
+identical to the evaluation order (which was true for instance
+fields). With static fields this can not be the case, since static
+fields are always initialized first. To allow for this mismatch
+the computed property keys for instance fields are stored with an
+even identifier, and those for static fields are stored with an
+odd identifier. The field parser, upon figuring out whether it's
+initializing the static or the instance fields, will know where to
+look up the key.
+
+For example:
+
+class FOO {
+  ["a"] = 0;
+  static ["b"] = 1;
+  static ["c"] = 2;
+  ["d"] = 3;
+}
+
+Here we will evaluate the computed field names in the following
+order: a, b, c, d; but we will initialize the fields in the
+following order: b, c, a, d. Since each group of fields is
+initialized independently we can trivially retrieve the property
+keys for each group just by getting the odd property keys for
+static fields (indexes 1 and 3) and the even ones for instance
+fields (indexes 0 and 2).
+
+* bytecode/UnlinkedFunctionExecutable.cpp:
+(JSC::generateUnlinkedFunctionCodeBlock):
+* bytecode/UnlinkedFunctionExecutable.h:
+* bytecompiler/BytecodeGenerator.cpp:
+(JSC::BytecodeGenerator::emitNewClassFieldInitializerFunction):
+* bytecompiler/BytecodeGenerator.h:
+* bytecompiler/NodesCodegen.cpp:
+(JSC::PropertyListNode::emitBytecode):
+(JSC::PropertyListNode::emitSaveComputedFieldName):
+(JSC::DefineFieldNode::emitBytecode):
+(JSC::ClassExprNode::emitBytecode):
+* parser/ASTBuilder.h:
+(JSC::ASTBuilder::createDefineField):
+* parser/NodeConstructors.h:
+(JSC::DefineFieldNode::DefineFieldNode):
+* parser/Nodes.h:
+* parser/Parser.cpp:
+(JSC::Parser<LexerType>::parseInner):
+(JSC::Parser<LexerType>::parseClass):
+(JSC::Parser<LexerType>::parseInstanceFieldInitializerSourceElements):
+* parser/Parser.h:
+(JSC::Parser<LexerType>::parse):
+(JSC::parse):
+* parser/SyntaxChecker.h:
+(JSC::SyntaxChecker::createDefineField):
+* runtime/JSFunction.cpp:
+(JSC::JSFunction::setFunctionName):
+
+* bytecode/UnlinkedFunctionExecutable.cpp:
+(JSC::generateUnlinkedFunctionCodeBlock):
+* bytecode/UnlinkedFunctionExecutable.h:
+* bytecompiler/BytecodeGenerator.cpp:
+(JSC::BytecodeGenerator::BytecodeGenerator):
+(JSC::BytecodeGenerator::emitNewClassFieldInitializerFunction):
+(JSC::BytecodeGenerator::emitLoadArrowFunctionLexicalEnvironment):
+* bytecompiler/BytecodeGenerator.h:
+* bytecompiler/NodesCodegen.cpp:
+(JSC::emitHomeObjectForCallee):
+(JSC::PropertyListNode::emitBytecode):
+(JSC::PropertyListNode::emitSaveComputedFieldName):
+(JSC::DefineFieldNode::emitBytecode):
+(JSC::ClassExprNode::emitBytecode):
+* interpreter/Interpreter.cpp:
+(JSC::eval):
+* parser/Nodes.h:
+* parser/Parser.cpp:
+(JSC::Parser<LexerType>::parseInner):
+(JSC::stringArticleForFunctionMode):
+(JSC::stringForFunctionMode):
+(JSC::Parser<LexerType>::parseClass):
+(JSC::Parser<LexerType>::parseClassFieldInitializerSourceElements):
+* parser/Parser.h:
+(JSC::Scope::setSourceParseMode):
+(JSC::Parser<LexerType>::parse):
+(JSC::parse):
+* parser/ParserModes.h:
+(JSC::isFunctionParseMode):
+* runtime/FunctionPrototype.cpp:
+(JSC::functionProtoFuncToString):
+* runtime/JSFunction.cpp:
+(JSC::JSFunction::callerGetter):
+---
+ JSTests/ChangeLog                             |  71 +++
+ JSTests/stress/class-fields-harmony.js        | 165 +-----
+ JSTests/stress/class-fields-static-harmony.js | 507 ++++++++++++++++++
+ JSTests/stress/harmony-support.js             | 196 +++++++
+ JSTests/test262/config.yaml                   |   2 +-
+ Source/JavaScriptCore/ChangeLog               | 106 ++++
+ .../bytecode/UnlinkedFunctionExecutable.cpp   |   4 +-
+ .../bytecode/UnlinkedFunctionExecutable.h     |  12 +-
+ .../bytecompiler/BytecodeGenerator.cpp        |  12 +-
+ .../bytecompiler/BytecodeGenerator.h          |   2 +-
+ .../bytecompiler/NodesCodegen.cpp             |  44 +-
+ .../interpreter/Interpreter.cpp               |   2 +-
+ Source/JavaScriptCore/parser/Nodes.h          |   6 +
+ Source/JavaScriptCore/parser/Parser.cpp       |  65 ++-
+ Source/JavaScriptCore/parser/Parser.h         |  14 +-
+ Source/JavaScriptCore/parser/ParserModes.h    |   4 +-
+ .../runtime/FunctionPrototype.cpp             |   2 +-
+ Source/JavaScriptCore/runtime/JSFunction.cpp  |   2 +-
+ 18 files changed, 1002 insertions(+), 214 deletions(-)
+ create mode 100644 JSTests/stress/class-fields-static-harmony.js
+ create mode 100644 JSTests/stress/harmony-support.js
+
+diff --git a/JSTests/ChangeLog b/JSTests/ChangeLog
+index 0879144fd42d..818618200dd0 100644
+--- a/JSTests/ChangeLog
++++ b/JSTests/ChangeLog
+@@ -1,3 +1,74 @@
++2020-06-05  Xan López  <xan@igalia.com>
++
++        [JSC] Add support for static public class fields
++        https://bugs.webkit.org/show_bug.cgi?id=194095
++
++        Reviewed by NOBODY (OOPS!).
++
++        Enable static public fields, and import new stress tests from the
++        V8 project. Also split the support code into a separate file
++        (harmony-support.js) to avoid duplication.
++
++        * test262/config.yaml: enable static public fields.
++        * stress/class-fields-harmony.js:
++        * stress/class-fields-static-harmony.js: Added.
++        (load.C):
++        (load):
++        (assertEquals.C.hasOwnProperty):
++        (assertEquals.C):
++        (assertEquals):
++        (assertEquals.C.d):
++        (assertEquals.C.e):
++        (assertEquals.C.c):
++        (assertEquals.let.d):
++        (C):
++        (C.c.A):
++        (C.c):
++        (C.c.C):
++        (assertEquals.B.set d):
++        (assertEquals.B):
++        (assertEquals.C.run):
++        (x.):
++        (x.C.run):
++        (x.C):
++        (x):
++        (prototype.x):
++        (prototype.x.C.prototype.run):
++        (prototype.x.C.run):
++        (prototype.x.C):
++        (y.):
++        (y.C.prototype.run):
++        (y.C.run):
++        (y.C):
++        (y):
++        (prototype.y.C):
++        (prototype.y.D):
++        (assertEquals.C.prototype.hasOwnProperty):
++        (assertEquals.X.p):
++        (assertEquals.X):
++        (X.t):
++        (X):
++        * stress/harmony-support.js: Added.
++        (classOf):
++        (deepObjectEquals):
++        (deepEquals):
++        (fail):
++        (assertInstanceof):
++        (assertEquals):
++        (assertNotEquals):
++        (assertTrue):
++        (assertFalse):
++        (assertThrows):
++
++2020-05-22  Xan López  <xan@igalia.com>
++
++        [JSC] Add support for static public class fields
++        https://bugs.webkit.org/show_bug.cgi?id=194095
++
++        Reviewed by NOBODY (OOPS!).
++
++        * test262/config.yaml: enable static public fields.
++
+ 2020-06-04  Paulo Matos  <pmatos@igalia.com>
+ 
+         Skip microbenchmarks/interpreter-wasm.js on MIPS/ARM
+diff --git a/JSTests/stress/class-fields-harmony.js b/JSTests/stress/class-fields-harmony.js
+index dbf46d527b1e..0696849ee6ce 100644
+--- a/JSTests/stress/class-fields-harmony.js
++++ b/JSTests/stress/class-fields-harmony.js
+@@ -31,170 +31,7 @@
+ 
+ "use strict";
+ 
+-function classOf(object) {
+-   // Argument must not be null or undefined.
+-   var string = Object.prototype.toString.call(object);
+-   // String has format [object <ClassName>].
+-   return string.substring(8, string.length - 1);
+-}
+-
+-/**
+- * Compares two objects for key/value equality.
+- * Returns true if they are equal, false otherwise.
+- */
+-function deepObjectEquals(a, b) {
+-  var aProps = Object.keys(a);
+-  aProps.sort();
+-  var bProps = Object.keys(b);
+-  bProps.sort();
+-  if (!deepEquals(aProps, bProps)) {
+-    return false;
+-  }
+-  for (var i = 0; i < aProps.length; i++) {
+-    if (!deepEquals(a[aProps[i]], b[aProps[i]])) {
+-      return false;
+-    }
+-  }
+-  return true;
+-}
+-
+-/**
+- * Compares two JavaScript values for type and value equality.
+- * It checks internals of arrays and objects.
+- */
+-function deepEquals(a, b) {
+-  if (a === b) {
+-    // Check for -0.
+-    if (a === 0) return (1 / a) === (1 / b);
+-    return true;
+-  }
+-  if (typeof a != typeof b) return false;
+-  if (typeof a == 'number') return isNaN(a) && isNaN(b);
+-  if (typeof a !== 'object' && typeof a !== 'function') return false;
+-  // Neither a nor b is primitive.
+-  var objectClass = classOf(a);
+-  if (objectClass !== classOf(b)) return false;
+-  if (objectClass === 'RegExp') {
+-    // For RegExp, just compare pattern and flags using its toString.
+-    return (a.toString() === b.toString());
+-  }
+-  // Functions are only identical to themselves.
+-  if (objectClass === 'Function') return false;
+-  if (objectClass === 'Array') {
+-    var elementCount = 0;
+-    if (a.length != b.length) {
+-      return false;
+-    }
+-    for (var i = 0; i < a.length; i++) {
+-      if (!deepEquals(a[i], b[i])) return false;
+-    }
+-    return true;
+-  }
+-  if (objectClass == 'String' || objectClass == 'Number' ||
+-      objectClass == 'Boolean' || objectClass == 'Date') {
+-    if (a.valueOf() !== b.valueOf()) return false;
+-  }
+-  return deepObjectEquals(a, b);
+-}
+-
+-/**
+- * Throws an exception containing the user_message (if any) and the values.
+- */
+-function fail(expected, found, user_message = '') {
+-  // TODO(cira): Replace String with PrettyPrint for objects and arrays.
+-  var message = 'Failure' + (user_message ? ' (' + user_message + ')' : '') +
+-      ': expected <' + String(expected) + '>, found <' + String(found) + '>.';
+-  throw new Error(message);
+-}
+-
+-/**
+- * Throws if obj is not of given type.
+- */
+-function assertInstanceof(obj, type) {
+-  if (!(obj instanceof type)) {
+-    var actualTypeName = null;
+-    var actualConstructor = Object.getPrototypeOf(obj).constructor;
+-    if (typeof actualConstructor == "function") {
+-      actualTypeName = actualConstructor.name || String(actualConstructor);
+-    }
+-    throw new Error('Object <' + obj + '> is not an instance of <' +
+-                    (type.name || type) + '>' +
+-                    (actualTypeName ? ' but of < ' + actualTypeName + '>' : ''));
+-  }
+-}
+-
+-/**
+- * Throws if obj is not the same as expected.
+- */
+-function assertSame(expected, found, name_opt) {
+-  if (found === expected) {
+-    if (expected !== 0 || (1 / expected) === (1 / found))
+-      return;
+-  } else if ((expected !== expected) && (found !== found)) {
+-      return;
+-  }
+-  fail(expected, found, name_opt);
+-}
+-
+-/**
+- * Throws if two variables have different types or values.
+- */
+-
+-function assertEquals(expected, found, user_message = '') {
+-  if (!deepEquals(expected, found)) {
+-    fail(expected, found, user_message);
+-  }
+-}
+-
+-/**
+- * Throws if two variables have equal types or values.
+- */
+-
+-function assertNotEquals(expected, found, user_message = '') {
+-  if (deepEquals(expected, found)) {
+-    fail(expected, found, user_message);
+-  }
+-}
+-
+-/**
+- * Throws if value is false.
+- */
+-function assertTrue(value, user_message = '') {
+-  assertEquals(true, value, user_message);
+-}
+-
+-
+-/**
+- * Throws if value is true.
+- */
+-function assertFalse(value, user_message = '') {
+-  assertEquals(false, value, user_message);
+-}
+-
+-/**
+- * Runs code() and asserts that it throws the specified exception.
+- */
+-function assertThrows(code, type_opt, cause_opt) {
+-  try {
+-    if (typeof code == 'function') {
+-      code();
+-    } else {
+-      eval(code);
+-    }
+-  } catch (e) {
+-    if (typeof type_opt == 'function') {
+-      assertInstanceof(e, type_opt);
+-    }
+-    if (arguments.length >= 3) {
+-      assertEquals(cause_opt, e.type, 'thrown exception type mismatch');
+-    }
+-    // Success.
+-    return;
+-  }
+-  var expected = arguments.length >= 3 ? cause_opt :
+-      typeof type_opt == 'function' ? type_opt : 'any exception';
+-  fail(expected, 'no exception', 'expected thrown exception');
+-}
++load("./harmony-support.js");
+ 
+ {
+   class C {
+diff --git a/JSTests/stress/class-fields-static-harmony.js b/JSTests/stress/class-fields-static-harmony.js
+new file mode 100644
+index 000000000000..ca675a86f5c2
+--- /dev/null
++++ b/JSTests/stress/class-fields-static-harmony.js
+@@ -0,0 +1,507 @@
++//@ requireOptions("--usePublicClassFields=1")
++//@ defaultNoEagerRun
++
++// Copyright 2017 the V8 project authors. All rights reserved.
++
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++// Redistribution and use in source and binary forms, with or without
++// modification, are permitted provided that the following conditions are
++// met:
++//
++//     * Redistributions of source code must retain the above copyright
++//       notice, this list of conditions and the following disclaimer.
++//     * Redistributions in binary form must reproduce the above
++//       copyright notice, this list of conditions and the following
++//       disclaimer in the documentation and/or other materials provided
++//       with the distribution.
++//     * Neither the name of Google Inc. nor the names of its
++//       contributors may be used to endorse or promote products derived
++//       from this software without specific prior written permission.
++//
++// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++// "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++// LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
++// A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
++// OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
++// SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
++// LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
++// DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
++// THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++
++"use strict";
++
++load("./harmony-support.js");
++
++{
++  class C {
++    static a;
++  }
++
++  assertEquals(undefined, C.a);
++  let descriptor = Object.getOwnPropertyDescriptor(C, 'a');
++  assertTrue(C.hasOwnProperty('a'));
++  assertTrue(descriptor.writable);
++  assertTrue(descriptor.enumerable);
++  assertTrue(descriptor.configurable);
++
++  let c = new C;
++  assertEquals(undefined, c.a);
++}
++
++{
++  let x = 'a';
++  class C {
++    static a;
++    static hasOwnProperty = function() { return 1; }
++    static b = x;
++    static c = 1;
++  }
++
++  assertEquals(undefined, C.a);
++  assertEquals('a', C.b);
++  assertEquals(1, C.c);
++  assertEquals(1, C.hasOwnProperty());
++
++  let c = new C;
++  assertEquals(undefined, c.a);
++  assertEquals(undefined, c.b);
++  assertEquals(undefined, c.c);
++}
++
++{
++  assertThrows(() => {
++    class C {
++      static x = Object.freeze(this);
++      static c = 42;
++    }
++  }, TypeError);
++}
++
++{
++  class C {
++    static c = this;
++    static d = () => this;
++  }
++
++  assertEquals(C, C.c);
++  assertEquals(C, C.d());
++
++  let c = new C;
++  assertEquals(undefined, c.c);
++  assertEquals(undefined, c.d);
++}
++
++{
++  class C {
++    static c = 1;
++    static d = this.c;
++  }
++
++  assertEquals(1, C.c);
++  assertEquals(1, C.d);
++
++  let c = new C;
++  assertEquals(undefined, c.c);
++  assertEquals(undefined, c.d);
++}
++
++{
++  class C {
++    static b = 1;
++    static c = () => this.b;
++  }
++
++  assertEquals(1, C.b);
++  assertEquals(1, C.c());
++
++  let c = new C;
++  assertEquals(undefined, c.c);
++}
++
++{
++  let x = 'a';
++  class C {
++    static b = 1;
++    static c = () => this.b;
++    static e = () => x;
++  }
++
++  assertEquals(1, C.b);
++  assertEquals('a', C.e());
++
++  let a = {b : 2 };
++  assertEquals(1, C.c.call(a));
++
++  let c = new C;
++  assertEquals(undefined, c.b);
++  assertEquals(undefined, c.c);
++}
++
++{
++  let x = 'a';
++  class C {
++    static c = 1;
++    static d = function() { return this.c; };
++    static e = function() { return x; };
++  }
++
++  assertEquals(1, C.c);
++  assertEquals(1, C.d());
++  assertEquals('a', C.e());
++
++  C.c = 2;
++  assertEquals(2, C.d());
++
++  let a = {c : 3 };
++  assertEquals(3, C.d.call(a));
++
++  assertThrows(C.d.bind(undefined));
++
++  let c = new C;
++  assertEquals(undefined, c.c);
++  assertEquals(undefined, c.d);
++  assertEquals(undefined, c.e);
++}
++
++{
++  class C {
++    static c = function() { return 1 };
++  }
++
++  assertEquals('c', C.c.name);
++}
++
++{
++  let d = function() { return new.target; }
++  class C {
++    static c = d;
++  }
++
++  assertEquals(undefined, C.c());
++  assertEquals(new d, new C.c());
++}
++
++{
++  class C {
++    static c = () => new.target;
++  }
++
++  assertEquals(undefined, C.c());
++}
++
++{
++   class C {
++     static c = () => {
++       let b;
++       class A {
++         constructor() {
++           b = new.target;
++         }
++       };
++       new A;
++       assertEquals(A, b);
++     }
++  }
++
++  C.c();
++}
++
++{
++  class C {
++    static c = new.target;
++  }
++
++  assertEquals(undefined, C.c);
++}
++
++/*
++{
++  class B {
++    static d = 1;
++    static b = () => this.d;
++  }
++
++  class C extends B {
++    static c = super.d;
++    static d = () => super.d;
++    static e = () => super.b();
++  }
++
++  assertEquals(1, C.c);
++  assertEquals(1, C.d());
++  assertEquals(1, C.e());
++}
++*/
++
++{
++  let foo = undefined;
++  class B {
++    static set d(x) {
++      foo = x;
++    }
++  }
++
++  class C extends B {
++    static d = 2;
++  }
++
++  assertEquals(undefined, foo);
++  assertEquals(2, C.d);
++}
++
++
++{
++  let C  = class {
++    static c;
++  };
++
++  assertEquals("C", C.name);
++}
++
++/*
++{
++  class C {
++    static c = new C;
++  }
++
++  assertTrue(C.c instanceof C);
++}
++*/
++
++(function test() {
++  function makeC() {
++    var x = 1;
++
++    return class {
++      static a = () => () => x;
++    }
++  }
++
++  let C = makeC();
++  let f = C.a();
++  assertEquals(1, f());
++})()
++
++{
++  let c = "c";
++  class C {
++    static ["a"] = 1;
++    static ["b"];
++    static [c];
++  }
++
++  assertEquals(1, C.a);
++  assertEquals(undefined, C.b);
++  assertEquals(undefined, C[c]);
++}
++
++{
++  let log = [];
++  function run(i) {
++    log.push(i);
++    return i;
++  }
++
++  class C {
++    static [run(1)] = run(6);
++    static [run(2)] = run(7);
++    [run(3)]() { run(9);}
++    static [run(4)] = run(8);
++    static [run(5)]() { throw new Error('should not execute');};
++  }
++
++  let c = new C;
++  c[3]();
++  assertEquals([1, 2, 3, 4, 5, 6, 7, 8, 9], log);
++}
++
++
++
++function x() {
++
++  // This tests lazy parsing.
++  return function() {
++    let log = [];
++    function run(i) {
++      log.push(i);
++      return i;
++    }
++
++    class C {
++      static [run(1)] = run(6);
++      static [run(2)] = run(7);
++      [run(3)]() { run(9);}
++      static [run(4)] = run(8);
++      static [run(5)]() { throw new Error('should not execute');};
++    }
++
++    let c = new C;
++    c[3]();
++    assertEquals([1, 2, 3, 4, 5, 6, 7, 8, 9], log);
++  }
++}
++x()();
++
++{
++  let log = [];
++  function run(i) {
++    log.push(i);
++    return i;
++  }
++
++  class C {
++    [run(1)] = run(7);
++    [run(2)] = run(8);
++    [run(3)]() { run(9);}
++    static [run(4)] = run(6);
++    [run(5)]() { throw new Error('should not execute');};
++  }
++
++  let c = new C;
++  c[3]();
++  assertEquals([1, 2, 3, 4, 5, 6, 7, 8, 9], log);
++}
++
++function y() {
++  // This tests lazy parsing.
++  return function() {
++    let log = [];
++    function run(i) {
++      log.push(i);
++      return i;
++    }
++
++    class C {
++      [run(1)] = run(7);
++      [run(2)] = run(8);
++      [run(3)]() { run(9);}
++      static [run(4)] = run(6);
++      [run(5)]() { throw new Error('should not execute');};
++    }
++
++    let c = new C;
++    c[3]();
++    assertEquals([1, 2, 3, 4, 5, 6, 7, 8, 9], log);
++  }
++}
++y()();
++
++{
++  class C {}
++  class D {
++    static [C];
++  }
++
++  assertThrows(() => { class X { static [X] } });
++  assertEquals(undefined, D[C]);
++}
++
++{
++  function t() {
++    return class {
++      static ['x'] = 2;
++    }
++  }
++
++  let klass = t();
++  let obj = new klass;
++  assertEquals(2, klass.x);
++}
++
++{
++  let x = 'a';
++  class C {
++    a;
++    b = x;
++    c = 1;
++    hasOwnProperty() { return 1;}
++    static [x] = 2;
++    static b = 3;
++    static d;
++  }
++
++  assertEquals(2, C.a);
++  assertEquals(3, C.b);
++  assertEquals(undefined, C.d);
++  assertEquals(undefined, C.c);
++
++  let c = new C;
++  assertEquals(undefined, c.a);
++  assertEquals('a', c.b);
++  assertEquals(1, c.c);
++  assertEquals(undefined, c.d);
++  assertEquals(1, c.hasOwnProperty());
++}
++
++{
++  function t() {
++    return class {
++      ['x'] = 1;
++      static ['x'] = 2;
++    }
++  }
++
++  let klass = t();
++  let obj = new klass;
++  assertEquals(1, obj.x);
++  assertEquals(2, klass.x);
++}
++
++
++{
++  class X {
++    static p = function() { return arguments[0]; }
++  }
++
++  assertEquals(1, X.p(1));
++}
++
++{
++  class X {
++    static t = () => {
++      function p() { return arguments[0]; };
++      return p;
++    }
++  }
++
++  let p = X.t();
++  assertEquals(1, p(1));
++}
++
++{
++  class X {
++    static t = () => {
++      function p() { return eval("arguments[0]"); };
++      return p;
++    }
++  }
++
++  let p = X.t();
++  assertEquals(1, p(1));
++}
++
++{
++  class X {
++    static p = eval("(function() { return arguments[0]; })(1)");
++  }
++
++  assertEquals(1, X.p);
++}
++
++/*
++{
++  let p = { z: class { static y = this.name } }
++  assertEquals(p.z.y, 'z');
++
++  let q = { ["z"]: class { static y = this.name } }
++  assertEquals(q.z.y, 'z');
++
++  const C = class {
++    static x = this.name;
++  }
++  assertEquals(C.x, 'C');
++}
++*/
+diff --git a/JSTests/stress/harmony-support.js b/JSTests/stress/harmony-support.js
+new file mode 100644
+index 000000000000..024b3b0889e1
+--- /dev/null
++++ b/JSTests/stress/harmony-support.js
+@@ -0,0 +1,196 @@
++// Copyright 2017 the V8 project authors. All rights reserved.
++
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++// Redistribution and use in source and binary forms, with or without
++// modification, are permitted provided that the following conditions are
++// met:
++//
++//     * Redistributions of source code must retain the above copyright
++//       notice, this list of conditions and the following disclaimer.
++//     * Redistributions in binary form must reproduce the above
++//       copyright notice, this list of conditions and the following
++//       disclaimer in the documentation and/or other materials provided
++//       with the distribution.
++//     * Neither the name of Google Inc. nor the names of its
++//       contributors may be used to endorse or promote products derived
++//       from this software without specific prior written permission.
++//
++// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++// "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++// LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
++// A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
++// OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
++// SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
++// LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
++// DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
++// THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++
++"use strict";
++
++function classOf(object) {
++   // Argument must not be null or undefined.
++   var string = Object.prototype.toString.call(object);
++   // String has format [object <ClassName>].
++   return string.substring(8, string.length - 1);
++}
++
++/**
++ * Compares two objects for key/value equality.
++ * Returns true if they are equal, false otherwise.
++ */
++function deepObjectEquals(a, b) {
++  var aProps = Object.keys(a);
++  aProps.sort();
++  var bProps = Object.keys(b);
++  bProps.sort();
++  if (!deepEquals(aProps, bProps)) {
++    return false;
++  }
++  for (var i = 0; i < aProps.length; i++) {
++    if (!deepEquals(a[aProps[i]], b[aProps[i]])) {
++      return false;
++    }
++  }
++  return true;
++}
++
++/**
++ * Compares two JavaScript values for type and value equality.
++ * It checks internals of arrays and objects.
++ */
++function deepEquals(a, b) {
++  if (a === b) {
++    // Check for -0.
++    if (a === 0) return (1 / a) === (1 / b);
++    return true;
++  }
++  if (typeof a != typeof b) return false;
++  if (typeof a == 'number') return isNaN(a) && isNaN(b);
++  if (typeof a !== 'object' && typeof a !== 'function') return false;
++  // Neither a nor b is primitive.
++  var objectClass = classOf(a);
++  if (objectClass !== classOf(b)) return false;
++  if (objectClass === 'RegExp') {
++    // For RegExp, just compare pattern and flags using its toString.
++    return (a.toString() === b.toString());
++  }
++  // Functions are only identical to themselves.
++  if (objectClass === 'Function') return false;
++  if (objectClass === 'Array') {
++    var elementCount = 0;
++    if (a.length != b.length) {
++      return false;
++    }
++    for (var i = 0; i < a.length; i++) {
++      if (!deepEquals(a[i], b[i])) return false;
++    }
++    return true;
++  }
++  if (objectClass == 'String' || objectClass == 'Number' ||
++      objectClass == 'Boolean' || objectClass == 'Date') {
++    if (a.valueOf() !== b.valueOf()) return false;
++  }
++  return deepObjectEquals(a, b);
++}
++
++/**
++ * Throws an exception containing the user_message (if any) and the values.
++ */
++function fail(expected, found, user_message = '') {
++  // TODO(cira): Replace String with PrettyPrint for objects and arrays.
++  var message = 'Failure' + (user_message ? ' (' + user_message + ')' : '') +
++      ': expected <' + String(expected) + '>, found <' + String(found) + '>.';
++  throw new Error(message);
++}
++
++/**
++ * Throws if obj is not of given type.
++ */
++function assertInstanceof(obj, type) {
++  if (!(obj instanceof type)) {
++    var actualTypeName = null;
++    var actualConstructor = Object.getPrototypeOf(obj).constructor;
++    if (typeof actualConstructor == "function") {
++      actualTypeName = actualConstructor.name || String(actualConstructor);
++    }
++    throw new Error('Object <' + obj + '> is not an instance of <' +
++                    (type.name || type) + '>' +
++                    (actualTypeName ? ' but of < ' + actualTypeName + '>' : ''));
++  }
++}
++
++/**
++ * Throws if obj is not the same as expected.
++ */
++function assertSame(expected, found, name_opt) {
++  if (found === expected) {
++    if (expected !== 0 || (1 / expected) === (1 / found))
++      return;
++  } else if ((expected !== expected) && (found !== found)) {
++      return;
++  }
++  fail(expected, found, name_opt);
++}
++
++/**
++ * Throws if two variables have different types or values.
++ */
++
++function assertEquals(expected, found, user_message = '') {
++  if (!deepEquals(expected, found)) {
++    fail(expected, found, user_message);
++  }
++}
++
++/**
++ * Throws if two variables have equal types or values.
++ */
++
++function assertNotEquals(expected, found, user_message = '') {
++  if (deepEquals(expected, found)) {
++    fail(expected, found, user_message);
++  }
++}
++
++/**
++ * Throws if value is false.
++ */
++function assertTrue(value, user_message = '') {
++  assertEquals(true, value, user_message);
++}
++
++
++/**
++ * Throws if value is true.
++ */
++function assertFalse(value, user_message = '') {
++  assertEquals(false, value, user_message);
++}
++
++/**
++ * Runs code() and asserts that it throws the specified exception.
++ */
++function assertThrows(code, type_opt, cause_opt) {
++  try {
++    if (typeof code == 'function') {
++      code();
++    } else {
++      eval(code);
++    }
++  } catch (e) {
++    if (typeof type_opt == 'function') {
++      assertInstanceof(e, type_opt);
++    }
++    if (arguments.length >= 3) {
++      assertEquals(cause_opt, e.type, 'thrown exception type mismatch');
++    }
++    // Success.
++    return;
++  }
++  var expected = arguments.length >= 3 ? cause_opt :
++      typeof type_opt == 'function' ? type_opt : 'any exception';
++  fail(expected, 'no exception', 'expected thrown exception');
++}
+diff --git a/JSTests/test262/config.yaml b/JSTests/test262/config.yaml
+index 374e9887fa21..1e5a6821ce18 100644
+--- a/JSTests/test262/config.yaml
++++ b/JSTests/test262/config.yaml
+@@ -6,6 +6,7 @@ flags:
+   Intl.RelativeTimeFormat: useIntlRelativeTimeFormat
+   WeakRef: useWeakRefs
+   class-fields-public: usePublicClassFields
++  class-static-fields-public: usePublicClassFields
+ skip:
+   features:
+     - SharedArrayBuffer
+@@ -16,7 +17,6 @@ skip:
+ 
+     - class-fields-private
+     - class-methods-private
+-    - class-static-fields-public
+     - class-static-fields-private
+     - class-static-methods-private
+     - host-gc-required
+diff --git a/Source/JavaScriptCore/ChangeLog b/Source/JavaScriptCore/ChangeLog
+index c6d220863236..568cf3577f08 100644
+--- a/Source/JavaScriptCore/ChangeLog
++++ b/Source/JavaScriptCore/ChangeLog
+@@ -1,3 +1,109 @@
++2020-06-05  Xan López  <xan@igalia.com>
++
++        [JSC] Add support for static public class fields
++        https://bugs.webkit.org/show_bug.cgi?id=194095
++
++        Reviewed by NOBODY (OOPS!).
++
++        Add support for static public class fields. We can reuse most of
++        the existing machinery available for instance fields, with a
++        couple of issues that merit special comment:
++
++        Static fields are initialized, like instance fields, with a
++        synthetic function. This is done to allow us to trivially follow
++        the scoping rules in the spec. As it happens with instance fields
++        this could be inlined in a future patch.
++
++        The way we store computed property keys needs to be
++        modified. Before we assumed the source code order would be
++        identical to the evaluation order (which was true for instance
++        fields). With static fields this can not be the case, since static
++        fields are always initialized first. To allow for this mismatch
++        the computed property keys for instance fields are stored with an
++        even identifier, and those for static fields are stored with an
++        odd identifier. The field parser, upon figuring out whether it's
++        initializing the static or the instance fields, will know where to
++        look up the key.
++
++        For example:
++
++        class FOO {
++          ["a"] = 0;
++          static ["b"] = 1;
++          static ["c"] = 2;
++          ["d"] = 3;
++        }
++
++        Here we will evaluate the computed field names in the following
++        order: a, b, c, d; but we will initialize the fields in the
++        following order: b, c, a, d. Since each group of fields is
++        initialized independently we can trivially retrieve the property
++        keys for each group just by getting the odd property keys for
++        static fields (indexes 1 and 3) and the even ones for instance
++        fields (indexes 0 and 2).
++
++        * bytecode/UnlinkedFunctionExecutable.cpp:
++        (JSC::generateUnlinkedFunctionCodeBlock):
++        * bytecode/UnlinkedFunctionExecutable.h:
++        * bytecompiler/BytecodeGenerator.cpp:
++        (JSC::BytecodeGenerator::emitNewClassFieldInitializerFunction):
++        * bytecompiler/BytecodeGenerator.h:
++        * bytecompiler/NodesCodegen.cpp:
++        (JSC::PropertyListNode::emitBytecode):
++        (JSC::PropertyListNode::emitSaveComputedFieldName):
++        (JSC::DefineFieldNode::emitBytecode):
++        (JSC::ClassExprNode::emitBytecode):
++        * parser/ASTBuilder.h:
++        (JSC::ASTBuilder::createDefineField):
++        * parser/NodeConstructors.h:
++        (JSC::DefineFieldNode::DefineFieldNode):
++        * parser/Nodes.h:
++        * parser/Parser.cpp:
++        (JSC::Parser<LexerType>::parseInner):
++        (JSC::Parser<LexerType>::parseClass):
++        (JSC::Parser<LexerType>::parseInstanceFieldInitializerSourceElements):
++        * parser/Parser.h:
++        (JSC::Parser<LexerType>::parse):
++        (JSC::parse):
++        * parser/SyntaxChecker.h:
++        (JSC::SyntaxChecker::createDefineField):
++        * runtime/JSFunction.cpp:
++        (JSC::JSFunction::setFunctionName):
++
++        * bytecode/UnlinkedFunctionExecutable.cpp:
++        (JSC::generateUnlinkedFunctionCodeBlock):
++        * bytecode/UnlinkedFunctionExecutable.h:
++        * bytecompiler/BytecodeGenerator.cpp:
++        (JSC::BytecodeGenerator::BytecodeGenerator):
++        (JSC::BytecodeGenerator::emitNewClassFieldInitializerFunction):
++        (JSC::BytecodeGenerator::emitLoadArrowFunctionLexicalEnvironment):
++        * bytecompiler/BytecodeGenerator.h:
++        * bytecompiler/NodesCodegen.cpp:
++        (JSC::emitHomeObjectForCallee):
++        (JSC::PropertyListNode::emitBytecode):
++        (JSC::PropertyListNode::emitSaveComputedFieldName):
++        (JSC::DefineFieldNode::emitBytecode):
++        (JSC::ClassExprNode::emitBytecode):
++        * interpreter/Interpreter.cpp:
++        (JSC::eval):
++        * parser/Nodes.h:
++        * parser/Parser.cpp:
++        (JSC::Parser<LexerType>::parseInner):
++        (JSC::stringArticleForFunctionMode):
++        (JSC::stringForFunctionMode):
++        (JSC::Parser<LexerType>::parseClass):
++        (JSC::Parser<LexerType>::parseClassFieldInitializerSourceElements):
++        * parser/Parser.h:
++        (JSC::Scope::setSourceParseMode):
++        (JSC::Parser<LexerType>::parse):
++        (JSC::parse):
++        * parser/ParserModes.h:
++        (JSC::isFunctionParseMode):
++        * runtime/FunctionPrototype.cpp:
++        (JSC::functionProtoFuncToString):
++        * runtime/JSFunction.cpp:
++        (JSC::JSFunction::callerGetter):
++
+ 2020-06-04  Yusuke Suzuki  <ysuzuki@apple.com>
+ 
+         [JSC] Report extra memory allocation from PropertyTable
+diff --git a/Source/JavaScriptCore/bytecode/UnlinkedFunctionExecutable.cpp b/Source/JavaScriptCore/bytecode/UnlinkedFunctionExecutable.cpp
+index bcf7d3ad85eb..01db505cf386 100644
+--- a/Source/JavaScriptCore/bytecode/UnlinkedFunctionExecutable.cpp
++++ b/Source/JavaScriptCore/bytecode/UnlinkedFunctionExecutable.cpp
+@@ -56,9 +56,9 @@ static UnlinkedFunctionCodeBlock* generateUnlinkedFunctionCodeBlock(
+     JSParserStrictMode strictMode = executable->isInStrictContext() ? JSParserStrictMode::Strict : JSParserStrictMode::NotStrict;
+     JSParserScriptMode scriptMode = executable->scriptMode();
+     ASSERT(isFunctionParseMode(executable->parseMode()));
+-    Vector<JSTextPosition>* instanceFieldLocations = executable->instanceFieldLocations();
++    Vector<JSTextPosition>* classFieldLocations = executable->classFieldLocations();
+     std::unique_ptr<FunctionNode> function = parse<FunctionNode>(
+-        vm, source, executable->name(), builtinMode, strictMode, scriptMode, executable->parseMode(), executable->superBinding(), error, nullptr, ConstructorKind::None, DerivedContextType::None, EvalContextType::None, nullptr, instanceFieldLocations);
++        vm, source, executable->name(), builtinMode, strictMode, scriptMode, executable->parseMode(), executable->superBinding(), error, nullptr, ConstructorKind::None, DerivedContextType::None, EvalContextType::None, nullptr, classFieldLocations);
+ 
+     if (!function) {
+         ASSERT(error.isValid());
+diff --git a/Source/JavaScriptCore/bytecode/UnlinkedFunctionExecutable.h b/Source/JavaScriptCore/bytecode/UnlinkedFunctionExecutable.h
+index 8ffe300d8442..58032ad5edd6 100644
+--- a/Source/JavaScriptCore/bytecode/UnlinkedFunctionExecutable.h
++++ b/Source/JavaScriptCore/bytecode/UnlinkedFunctionExecutable.h
+@@ -209,23 +209,23 @@ public:
+         String m_sourceURLDirective;
+         String m_sourceMappingURLDirective;
+         CompactVariableMap::Handle m_parentScopeTDZVariables;
+-        Vector<JSTextPosition> m_instanceFieldLocations;
++        Vector<JSTextPosition> m_classFieldLocations;
+     };
+ 
+     NeedsClassFieldInitializer needsClassFieldInitializer() const { return static_cast<NeedsClassFieldInitializer>(m_needsClassFieldInitializer); }
+ 
+-    Vector<JSTextPosition>* instanceFieldLocations() const
++    Vector<JSTextPosition>* classFieldLocations() const
+     {
+         if (m_rareData)
+-            return &m_rareData->m_instanceFieldLocations;
++            return &m_rareData->m_classFieldLocations;
+         return nullptr;
+     }
+ 
+-    void setInstanceFieldLocations(Vector<JSTextPosition>&& instanceFieldLocations)
++    void setClassFieldLocations(Vector<JSTextPosition>&& classFieldLocations)
+     {
+-        if (instanceFieldLocations.isEmpty())
++        if (classFieldLocations.isEmpty())
+             return;
+-        ensureRareData().m_instanceFieldLocations = WTFMove(instanceFieldLocations);
++        ensureRareData().m_classFieldLocations = WTFMove(classFieldLocations);
+     }
+ 
+ private:
+diff --git a/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp b/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp
+index 17752c889584..77bdbbf1fc35 100644
+--- a/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp
++++ b/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp
+@@ -378,7 +378,7 @@ BytecodeGenerator::BytecodeGenerator(VM& vm, FunctionNode* functionNode, Unlinke
+     bool shouldCaptureSomeOfTheThings = shouldEmitDebugHooks() || functionNode->needsActivation() || containsArrowOrEvalButNotInArrowBlock;
+ 
+     bool shouldCaptureAllOfTheThings = shouldEmitDebugHooks() || codeBlock->usesEval();
+-    bool needsArguments = ((functionNode->usesArguments() && !codeBlock->isArrowFunction()) || codeBlock->usesEval() || (functionNode->usesArrowFunction() && !codeBlock->isArrowFunction() && isArgumentsUsedInInnerArrowFunction())) && parseMode != SourceParseMode::InstanceFieldInitializerMode;
++    bool needsArguments = ((functionNode->usesArguments() && !codeBlock->isArrowFunction()) || codeBlock->usesEval() || (functionNode->usesArrowFunction() && !codeBlock->isArrowFunction() && isArgumentsUsedInInnerArrowFunction())) && parseMode != SourceParseMode::ClassFieldInitializerMode;
+ 
+     if (isGeneratorOrAsyncFunctionBodyParseMode(parseMode)) {
+         // Generator and AsyncFunction never provides "arguments". "arguments" reference will be resolved in an upper generator function scope.
+@@ -610,7 +610,7 @@ BytecodeGenerator::BytecodeGenerator(VM& vm, FunctionNode* functionNode, Unlinke
+         }
+ 
+         bool shouldCreateArgumensVariable = !haveParameterNamedArguments
+-            && !SourceParseModeSet(SourceParseMode::ArrowFunctionMode, SourceParseMode::AsyncArrowFunctionMode, SourceParseMode::InstanceFieldInitializerMode).contains(m_codeBlock->parseMode());
++            && !SourceParseModeSet(SourceParseMode::ArrowFunctionMode, SourceParseMode::AsyncArrowFunctionMode, SourceParseMode::ClassFieldInitializerMode).contains(m_codeBlock->parseMode());
+         shouldCreateArgumentsVariableInParameterScope = shouldCreateArgumensVariable && !isSimpleParameterList;
+         // Do not create arguments variable in case of Arrow function. Value will be loaded from parent scope
+         if (shouldCreateArgumensVariable && !shouldCreateArgumentsVariableInParameterScope) {
+@@ -3091,7 +3091,7 @@ RegisterID* BytecodeGenerator::emitNewDefaultConstructor(RegisterID* dst, Constr
+     return dst;
+ }
+ 
+-RegisterID* BytecodeGenerator::emitNewInstanceFieldInitializerFunction(RegisterID* dst, Vector<JSTextPosition>&& instanceFieldLocations, bool isDerived)
++RegisterID* BytecodeGenerator::emitNewClassFieldInitializerFunction(RegisterID* dst, Vector<JSTextPosition>&& classFieldLocations, bool isDerived)
+ {
+     DerivedContextType newDerivedContextType;
+     SuperBinding superBinding;
+@@ -3104,14 +3104,14 @@ RegisterID* BytecodeGenerator::emitNewInstanceFieldInitializerFunction(RegisterI
+     }
+ 
+     Optional<CompactVariableMap::Handle> variablesUnderTDZ = getVariablesUnderTDZ();
+-    SourceParseMode parseMode = SourceParseMode::InstanceFieldInitializerMode;
++    SourceParseMode parseMode = SourceParseMode::ClassFieldInitializerMode;
+     ConstructAbility constructAbility = ConstructAbility::CannotConstruct;
+ 
+     const bool alwaysStrictInClass = true;
+     FunctionMetadataNode metadata(parserArena(), JSTokenLocation(), JSTokenLocation(), 0, 0, 0, 0, 0, alwaysStrictInClass, ConstructorKind::None, superBinding, 0, parseMode, false);
+     metadata.finishParsing(m_scopeNode->source(), Identifier(), FunctionMode::MethodDefinition);
+     auto initializer = UnlinkedFunctionExecutable::create(m_vm, m_scopeNode->source(), &metadata, isBuiltinFunction() ? UnlinkedBuiltinFunction : UnlinkedNormalFunction, constructAbility, scriptMode(), WTFMove(variablesUnderTDZ), newDerivedContextType, NeedsClassFieldInitializer::No);
+-    initializer->setInstanceFieldLocations(WTFMove(instanceFieldLocations));
++    initializer->setClassFieldLocations(WTFMove(classFieldLocations));
+ 
+     unsigned index = m_codeBlock->addFunctionExpr(initializer);
+     OpNewFuncExp::emit(this, dst, scopeRegister(), index);
+@@ -4432,7 +4432,7 @@ void BytecodeGenerator::popIndexedForInScope(RegisterID* localRegister)
+ 
+ RegisterID* BytecodeGenerator::emitLoadArrowFunctionLexicalEnvironment(const Identifier& identifier)
+ {
+-    ASSERT(m_codeBlock->isArrowFunction() || m_codeBlock->isArrowFunctionContext() || constructorKind() == ConstructorKind::Extends || m_codeType == EvalCode || m_codeBlock->parseMode() == SourceParseMode::InstanceFieldInitializerMode);
++    ASSERT(m_codeBlock->isArrowFunction() || m_codeBlock->isArrowFunctionContext() || constructorKind() == ConstructorKind::Extends || m_codeType == EvalCode || m_codeBlock->parseMode() == SourceParseMode::ClassFieldInitializerMode);
+ 
+     return emitResolveScope(nullptr, variable(identifier, ThisResolutionType::Scoped));
+ }
+diff --git a/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.h b/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.h
+index 7286490699c7..2d2cc63e3a32 100644
+--- a/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.h
++++ b/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.h
+@@ -775,7 +775,7 @@ namespace JSC {
+         RegisterID* emitNewFunction(RegisterID* dst, FunctionMetadataNode*);
+         RegisterID* emitNewFunctionExpression(RegisterID* dst, FuncExprNode*);
+         RegisterID* emitNewDefaultConstructor(RegisterID* dst, ConstructorKind, const Identifier& name, const Identifier& ecmaName, const SourceCode& classSource, NeedsClassFieldInitializer);
+-        RegisterID* emitNewInstanceFieldInitializerFunction(RegisterID* dst, Vector<JSTextPosition>&& instanceFieldLocations, bool isDerived);
++        RegisterID* emitNewClassFieldInitializerFunction(RegisterID* dst, Vector<JSTextPosition>&& classFieldLocations, bool isDerived);
+         RegisterID* emitNewArrowFunctionExpression(RegisterID*, ArrowFuncExprNode*);
+         RegisterID* emitNewMethodDefinition(RegisterID* dst, MethodDefinitionNode*);
+         RegisterID* emitNewRegExp(RegisterID* dst, RegExp*);
+diff --git a/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp b/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp
+index 441fa24ecc8c..10140759b018 100644
+--- a/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp
++++ b/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp
+@@ -180,7 +180,7 @@ RegisterID* ThisNode::emitBytecode(BytecodeGenerator& generator, RegisterID* dst
+ 
+ static RegisterID* emitHomeObjectForCallee(BytecodeGenerator& generator)
+ {
+-    if ((generator.isDerivedClassContext() || generator.isDerivedConstructorContext()) && generator.parseMode() != SourceParseMode::InstanceFieldInitializerMode) {
++    if ((generator.isDerivedClassContext() || generator.isDerivedConstructorContext()) && generator.parseMode() != SourceParseMode::ClassFieldInitializerMode) {
+         RegisterID* derivedConstructor = generator.emitLoadDerivedConstructorFromArrowFunctionLexicalEnvironment();
+         return generator.emitGetById(generator.newTemporary(), derivedConstructor, generator.propertyNames().builtinNames().homeObjectPrivateName());
+     }
+@@ -549,6 +549,9 @@ RegisterID* PropertyListNode::emitBytecode(BytecodeGenerator& generator, Registe
+     // Fast case: this loop just handles regular value properties.
+     PropertyListNode* p = this;
+     RegisterID* dst = nullptr;
++
++    // Fast case: this loop just handles regular value properties.
++    Vector<JSTextPosition> staticFieldLocations;
+     for (; p && (p->m_node->m_type & PropertyNode::Constant); p = p->m_next) {
+         dst = p->m_node->isInstanceClassProperty() ? prototype : dstOrConstructor;
+ 
+@@ -561,6 +564,11 @@ RegisterID* PropertyListNode::emitBytecode(BytecodeGenerator& generator, Registe
+             continue;
+         }
+ 
++        if (p->isStaticClassField()) {
++            staticFieldLocations.append(p->position());
++            continue;
++        }
++
+         emitPutConstantProperty(generator, dst, *p->m_node);
+     }
+ 
+@@ -618,6 +626,11 @@ RegisterID* PropertyListNode::emitBytecode(BytecodeGenerator& generator, Registe
+                 continue;
+             }
+ 
++            if (p->isStaticClassField()) {
++                staticFieldLocations.append(p->position());
++                continue;
++            }
++
+             // Handle regular values.
+             if (node->m_type & PropertyNode::Constant) {
+                 emitPutConstantProperty(generator, dst, *node);
+@@ -705,6 +718,17 @@ RegisterID* PropertyListNode::emitBytecode(BytecodeGenerator& generator, Registe
+         }
+     }
+ 
++    if (!staticFieldLocations.isEmpty()) {
++        RefPtr<RegisterID> staticFieldInitializer = generator.emitNewClassFieldInitializerFunction(generator.newTemporary(), WTFMove(staticFieldLocations), false /*FIXME: is the class heritage even needed here?*/);
++        // FIXME: Skip this if the initializer function isn't going to need a home object (no eval or super properties)
++        // https://bugs.webkit.org/show_bug.cgi?id=196867
++        emitPutHomeObject(generator, staticFieldInitializer.get(), dstOrConstructor);
++
++        CallArguments args(generator, nullptr);
++        generator.move(args.thisRegister(), dstOrConstructor);
++        generator.emitCall(generator.newTemporary(), staticFieldInitializer.get(), NoExpectedFunction, args, position(), position(), position(), DebuggableCall::No);
++    }
++
+     return dstOrConstructor;
+ }
+ 
+@@ -757,18 +781,23 @@ void PropertyListNode::emitPutConstantProperty(BytecodeGenerator& generator, Reg
+ void PropertyListNode::emitSaveComputedFieldName(BytecodeGenerator& generator, PropertyNode& node)
+ {
+     ASSERT(node.isComputedClassField());
+-    RefPtr<RegisterID> propertyExpr;
+ 
+     // The 'name' refers to a synthetic numeric variable name in the private name scope, where the property key is saved for later use.
+     const Identifier& description = *node.name();
+     Variable var = generator.variable(description);
+     ASSERT(!var.local());
+ 
+-    propertyExpr = generator.emitNode(node.m_expression);
+-    RegisterID* propertyName = generator.emitToPropertyKey(generator.newTemporary(), propertyExpr.get());
++    RefPtr<RegisterID> propertyExpr = generator.emitNode(node.m_expression);
++    RefPtr<RegisterID> propertyName = generator.emitToPropertyKey(generator.newTemporary(), propertyExpr.get());
++
++    Ref<Label> validPropertyNameLabel = generator.newLabel();
++    RefPtr<RegisterID> prototypeString = generator.emitLoad(nullptr, JSValue(generator.addStringConstant(generator.propertyNames().prototype)));
++    generator.emitJumpIfFalse(generator.emitBinaryOp<OpEq>(generator.newTemporary(), prototypeString.get(), propertyName.get(), OperandTypes(ResultType::stringType(), ResultType::stringType())), validPropertyNameLabel.get());
++    generator.emitThrowTypeError("Cannot declare a static field named 'prototype'");
+ 
++    generator.emitLabel(validPropertyNameLabel.get());
+     RefPtr<RegisterID> scope = generator.emitResolveScope(nullptr, var);
+-    generator.emitPutToScope(scope.get(), var, propertyName, ThrowIfNotFound, InitializationMode::ConstInitialization);
++    generator.emitPutToScope(scope.get(), var, propertyName.get(), ThrowIfNotFound, InitializationMode::ConstInitialization);
+ }
+ 
+ // ------------------------------ BracketAccessorNode --------------------------------
+@@ -4686,6 +4715,7 @@ void DefineFieldNode::emitBytecode(BytecodeGenerator& generator, RegisterID*)
+         generator.emitLoad(value.get(), jsUndefined());
+     else {
+         generator.emitNode(value.get(), m_assign);
++
+         if (m_ident && generator.shouldSetFunctionName(m_assign))
+             generator.emitSetFunctionName(value.get(), *m_ident);
+     }
+@@ -4707,7 +4737,7 @@ void DefineFieldNode::emitBytecode(BytecodeGenerator& generator, RegisterID*)
+         Variable var = generator.variable(*m_ident);
+         ASSERT_WITH_MESSAGE(!var.local(), "Computed names must be stored in captured variables");
+ 
+-        generator.emitExpressionInfo(position(), position(), position() + 1);
++        generator.emitExpressionInfo(m_position, m_position, m_position + 1);
+         RefPtr<RegisterID> scope = generator.emitResolveScope(generator.newTemporary(), var);
+         RefPtr<RegisterID> privateName = generator.newTemporary();
+         generator.emitGetFromScope(privateName.get(), scope.get(), var, ThrowIfNotFound);
+@@ -4803,7 +4833,7 @@ RegisterID* ClassExprNode::emitBytecode(BytecodeGenerator& generator, RegisterID
+         Vector<JSTextPosition> instanceFieldLocations;
+         generator.emitDefineClassElements(m_classElements, constructor.get(), prototype.get(), instanceFieldLocations);
+         if (!instanceFieldLocations.isEmpty()) {
+-            RefPtr<RegisterID> instanceFieldInitializer = generator.emitNewInstanceFieldInitializerFunction(generator.newTemporary(), WTFMove(instanceFieldLocations), m_classHeritage);
++            RefPtr<RegisterID> instanceFieldInitializer = generator.emitNewClassFieldInitializerFunction(generator.newTemporary(), WTFMove(instanceFieldLocations), m_classHeritage);
+ 
+             // FIXME: Skip this if the initializer function isn't going to need a home object (no eval or super properties)
+             // https://bugs.webkit.org/show_bug.cgi?id=196867
+diff --git a/Source/JavaScriptCore/interpreter/Interpreter.cpp b/Source/JavaScriptCore/interpreter/Interpreter.cpp
+index 4a427eb86a72..e12d131973a9 100644
+--- a/Source/JavaScriptCore/interpreter/Interpreter.cpp
++++ b/Source/JavaScriptCore/interpreter/Interpreter.cpp
+@@ -117,7 +117,7 @@ JSValue eval(JSGlobalObject* globalObject, CallFrame* callFrame, ECMAMode ecmaMo
+     }
+ 
+     EvalContextType evalContextType;
+-    if (callerUnlinkedCodeBlock->parseMode() == SourceParseMode::InstanceFieldInitializerMode)
++    if (callerUnlinkedCodeBlock->parseMode() == SourceParseMode::ClassFieldInitializerMode)
+         evalContextType = EvalContextType::InstanceFieldEvalContext;
+     else if (isFunctionParseMode(callerUnlinkedCodeBlock->parseMode()))
+         evalContextType = EvalContextType::FunctionEvalContext;
+diff --git a/Source/JavaScriptCore/parser/Nodes.h b/Source/JavaScriptCore/parser/Nodes.h
+index 63c5a13bf55e..4b7cda243de3 100644
+--- a/Source/JavaScriptCore/parser/Nodes.h
++++ b/Source/JavaScriptCore/parser/Nodes.h
+@@ -739,6 +739,7 @@ namespace JSC {
+         bool isInstanceClassProperty() const { return static_cast<ClassElementTag>(m_classElementTag) == ClassElementTag::Instance; }
+         bool isClassField() const { return isClassProperty() && !needsSuperBinding(); }
+         bool isInstanceClassField() const { return isInstanceClassProperty() && !needsSuperBinding(); }
++        bool isStaticClassField() const { return isStaticClassProperty() && !needsSuperBinding(); }
+         bool isOverriddenByDuplicate() const { return m_isOverriddenByDuplicate; }
+         bool hasComputedName() const { return m_expression; }
+         bool isComputedClassField() const { return isClassField() && hasComputedName(); }
+@@ -774,6 +775,11 @@ namespace JSC {
+         }
+         bool hasInstanceFields() const;
+ 
++        bool isStaticClassField() const
++        {
++            return m_node->isStaticClassField();
++        }
++
+         static bool shouldCreateLexicalScopeForClass(PropertyListNode*);
+ 
+         RegisterID* emitBytecode(BytecodeGenerator&, RegisterID*, RegisterID*, Vector<JSTextPosition>*);
+diff --git a/Source/JavaScriptCore/parser/Parser.cpp b/Source/JavaScriptCore/parser/Parser.cpp
+index d42aac228953..67f89737595d 100644
+--- a/Source/JavaScriptCore/parser/Parser.cpp
++++ b/Source/JavaScriptCore/parser/Parser.cpp
+@@ -209,7 +209,7 @@ Parser<LexerType>::~Parser()
+ }
+ 
+ template <typename LexerType>
+-Expected<typename Parser<LexerType>::ParseInnerResult, String> Parser<LexerType>::parseInner(const Identifier& calleeName, SourceParseMode parseMode, ParsingContext parsingContext, Optional<int> functionConstructorParametersEndPosition, const Vector<JSTextPosition>* instanceFieldLocations)
++Expected<typename Parser<LexerType>::ParseInnerResult, String> Parser<LexerType>::parseInner(const Identifier& calleeName, SourceParseMode parseMode, ParsingContext parsingContext, Optional<int> functionConstructorParametersEndPosition, const Vector<JSTextPosition>* classFieldLocations)
+ {
+     ASTBuilder context(const_cast<VM&>(m_vm), m_parserArena, const_cast<SourceCode*>(m_source));
+     ScopeRef scope = currentScope();
+@@ -222,7 +222,7 @@ Expected<typename Parser<LexerType>::ParseInnerResult, String> Parser<LexerType>
+         ParserFunctionInfo<ASTBuilder> functionInfo;
+         if (isGeneratorOrAsyncFunctionBodyParseMode(parseMode))
+             parameters = createGeneratorParameters(context, functionInfo.parameterCount);
+-        else if (parseMode == SourceParseMode::InstanceFieldInitializerMode)
++        else if (parseMode == SourceParseMode::ClassFieldInitializerMode)
+             parameters = context.createFormalParameterList();
+         else
+             parameters = parseFunctionParameters(context, parseMode, functionInfo);
+@@ -256,9 +256,9 @@ Expected<typename Parser<LexerType>::ParseInnerResult, String> Parser<LexerType>
+             sourceElements = parseAsyncGeneratorFunctionSourceElements(context, parseMode, isArrowFunctionBodyExpression, CheckForStrictMode);
+         else if (parsingContext == ParsingContext::FunctionConstructor)
+             sourceElements = parseSingleFunction(context, functionConstructorParametersEndPosition);
+-        else if (parseMode == SourceParseMode::InstanceFieldInitializerMode) {
+-            ASSERT(instanceFieldLocations && !instanceFieldLocations->isEmpty());
+-            sourceElements = parseInstanceFieldInitializerSourceElements(context, *instanceFieldLocations);
++        else if (parseMode == SourceParseMode::ClassFieldInitializerMode) {
++            ASSERT(classFieldLocations && !classFieldLocations->isEmpty());
++            sourceElements = parseClassFieldInitializerSourceElements(context, *classFieldLocations);
+         } else
+             sourceElements = parseSourceElements(context, CheckForStrictMode);
+     }
+@@ -2171,7 +2171,7 @@ static const char* stringArticleForFunctionMode(SourceParseMode mode)
+     case SourceParseMode::ProgramMode:
+     case SourceParseMode::ModuleAnalyzeMode:
+     case SourceParseMode::ModuleEvaluateMode:
+-    case SourceParseMode::InstanceFieldInitializerMode:
++    case SourceParseMode::ClassFieldInitializerMode:
+         RELEASE_ASSERT_NOT_REACHED();
+         return "";
+     }
+@@ -2213,7 +2213,7 @@ static const char* stringForFunctionMode(SourceParseMode mode)
+     case SourceParseMode::ProgramMode:
+     case SourceParseMode::ModuleAnalyzeMode:
+     case SourceParseMode::ModuleEvaluateMode:
+-    case SourceParseMode::InstanceFieldInitializerMode:
++    case SourceParseMode::ClassFieldInitializerMode:
+         RELEASE_ASSERT_NOT_REACHED();
+         return "";
+     }
+@@ -2869,7 +2869,16 @@ template <class TreeBuilder> TreeClassExpression Parser<LexerType>::parseClass(T
+     TreeExpression constructor = 0;
+     TreePropertyList classElements = 0;
+     TreePropertyList classElementsTail = 0;
+-    unsigned numComputedFields = 0;
++    // We store the computed field property keys separatedly for
++    // instance and static fields (with even and odd indexes,
++    // respectively). We do this because the property names are
++    // evaluated in source code order, so we need an easy way to
++    // create all the indexes now, but the fields themselves are
++    // initialized in a different order (static first, then instance),
++    // so there needs to be a straightforward mechanism to retrieve
++    // the right index without the whole list of fields in source code
++    // order.
++    unsigned nextInstanceComputedFieldID = 0, nextStaticComputedFieldID = 1;
+     while (!match(CLOSEBRACE)) {
+         if (match(SEMICOLON)) {
+             next();
+@@ -2966,13 +2975,22 @@ parseMethod:
+             type = static_cast<PropertyNode::Type>(type | (isGetter ? PropertyNode::Getter : PropertyNode::Setter));
+             property = parseGetterSetter(context, alwaysStrictInsideClass, type, methodStart, ConstructorKind::None, tag);
+             failIfFalse(property, "Cannot parse this method");
+-        } else if (Options::usePublicClassFields() && !match(OPENPAREN) && tag == ClassElementTag::Instance && parseMode == SourceParseMode::MethodMode) {
++        } else if (Options::usePublicClassFields() && !match(OPENPAREN) && parseMode == SourceParseMode::MethodMode) {
+             ASSERT(!isGetter && !isSetter);
+-            if (ident)
++            if (ident) {
+                 semanticFailIfTrue(*ident == propertyNames.constructor, "Cannot declare class field named 'constructor'");
++                if (tag == ClassElementTag::Static)
++                    semanticFailIfTrue(*ident == propertyNames.prototype, "Cannot declare a static field named 'prototype'");
++            }
+ 
+             if (computedPropertyName) {
+-                ident = &m_parserArena.identifierArena().makeNumericIdentifier(m_vm, numComputedFields++);
++                if (tag == ClassElementTag::Instance) {
++                    ident = &m_parserArena.identifierArena().makeNumericIdentifier(m_vm, nextInstanceComputedFieldID);
++                    nextInstanceComputedFieldID += 2;
++                } else {
++                    ident = &m_parserArena.identifierArena().makeNumericIdentifier(m_vm, nextStaticComputedFieldID);
++                    nextStaticComputedFieldID += 2;
++                }
+                 DeclarationResultMask declarationResult = classScope->declareLexicalVariable(ident, true);
+                 ASSERT_UNUSED(declarationResult, declarationResult == DeclarationResult::Valid);
+                 classScope->useVariable(ident, false);
+@@ -3039,13 +3057,17 @@ parseMethod:
+ }
+ 
+ template <typename LexerType>
+-template <class TreeBuilder> TreeSourceElements Parser<LexerType>::parseInstanceFieldInitializerSourceElements(TreeBuilder& context, const Vector<JSTextPosition>& instanceFieldLocations)
++template <class TreeBuilder> TreeSourceElements Parser<LexerType>::parseClassFieldInitializerSourceElements(TreeBuilder& context, const Vector<JSTextPosition>& classFieldLocations)
+ {
+     TreeSourceElements sourceElements = context.createSourceElements();
+     currentScope()->setIsClassScope();
+ 
+-    unsigned numComputedFields = 0;
+-    for (auto location : instanceFieldLocations) {
++    // Property keys for computed fields start at 0 for instance
++    // fields, at 1 for static fields. We'll bump the counter by one
++    // if we ever find one static field, since that means they'll all
++    // be static fields.
++    unsigned nextComputedFieldID = 0;
++    for (auto location : classFieldLocations) {
+         // We don't need to worry about hasLineTerminatorBeforeToken
+         // on class fields, so we set this value to false.
+         LexerState lexerState { location.offset, static_cast<unsigned>(location.lineStartOffset), static_cast<unsigned>(location.line), static_cast<unsigned>(location.line), false };
+@@ -3055,6 +3077,17 @@ template <class TreeBuilder> TreeSourceElements Parser<LexerType>::parseInstance
+         const Identifier* ident = nullptr;
+         TreeExpression computedPropertyName = 0;
+         DefineFieldNode::Type type = DefineFieldNode::Type::Name;
++
++        if (match(RESERVED_IF_STRICT) && *m_token.m_data.ident == m_vm.propertyNames->staticKeyword) {
++            ident = m_token.m_data.ident;
++            ASSERT(ident);
++            next();
++            if (match(SEMICOLON) || match (EQUAL) || match(CLOSEBRACE) || m_lexer->hasLineTerminatorBeforeToken())
++                goto validField;
++            if (!nextComputedFieldID)
++                nextComputedFieldID++;
++        }
++
+         switch (m_token.m_type) {
+         case STRING:
+         case IDENT:
+@@ -3079,7 +3112,8 @@ template <class TreeBuilder> TreeSourceElements Parser<LexerType>::parseInstance
+             computedPropertyName = parseAssignmentExpression(context);
+             failIfFalse(computedPropertyName, "Cannot parse computed property name");
+             handleProductionOrFail(CLOSEBRACKET, "]", "end", "computed property name");
+-            ident = &m_parserArena.identifierArena().makeNumericIdentifier(m_vm, numComputedFields++);
++            ident = &m_parserArena.identifierArena().makeNumericIdentifier(m_vm, nextComputedFieldID);
++            nextComputedFieldID += 2;
+             type = DefineFieldNode::Type::ComputedName;
+             break;
+         default:
+@@ -3088,6 +3122,7 @@ template <class TreeBuilder> TreeSourceElements Parser<LexerType>::parseInstance
+             failDueToUnexpectedToken();
+         }
+ 
++    validField:
+         // Only valid class fields are handled in this function.
+         ASSERT(match(EQUAL) || match(SEMICOLON) || match(CLOSEBRACE) || m_lexer->hasLineTerminatorBeforeToken());
+ 
+diff --git a/Source/JavaScriptCore/parser/Parser.h b/Source/JavaScriptCore/parser/Parser.h
+index 54b397309ea2..1f0c3d067039 100644
+--- a/Source/JavaScriptCore/parser/Parser.h
++++ b/Source/JavaScriptCore/parser/Parser.h
+@@ -260,7 +260,7 @@ public:
+         case SourceParseMode::GetterMode:
+         case SourceParseMode::SetterMode:
+         case SourceParseMode::MethodMode:
+-        case SourceParseMode::InstanceFieldInitializerMode:
++        case SourceParseMode::ClassFieldInitializerMode:
+             setIsFunction();
+             break;
+ 
+@@ -1619,7 +1619,7 @@ private:
+     template <class TreeBuilder> TreeSourceElements parseAsyncFunctionSourceElements(TreeBuilder&, SourceParseMode, bool isArrowFunctionBodyExpression, SourceElementsMode);
+     template <class TreeBuilder> TreeSourceElements parseAsyncGeneratorFunctionSourceElements(TreeBuilder&, SourceParseMode, bool isArrowFunctionBodyExpression, SourceElementsMode);
+     template <class TreeBuilder> TreeSourceElements parseSingleFunction(TreeBuilder&, Optional<int> functionConstructorParametersEndPosition);
+-    template <class TreeBuilder> TreeSourceElements parseInstanceFieldInitializerSourceElements(TreeBuilder&, const Vector<JSTextPosition>&);
++    template <class TreeBuilder> TreeSourceElements parseClassFieldInitializerSourceElements(TreeBuilder&, const Vector<JSTextPosition>&);
+     template <class TreeBuilder> TreeStatement parseStatementListItem(TreeBuilder&, const Identifier*& directive, unsigned* directiveLiteralLength);
+     template <class TreeBuilder> TreeStatement parseStatement(TreeBuilder&, const Identifier*& directive, unsigned* directiveLiteralLength = nullptr);
+     enum class ExportType { Exported, NotExported };
+@@ -1959,7 +1959,7 @@ private:
+ 
+ template <typename LexerType>
+ template <class ParsedNode>
+-std::unique_ptr<ParsedNode> Parser<LexerType>::parse(ParserError& error, const Identifier& calleeName, SourceParseMode parseMode, ParsingContext parsingContext, Optional<int> functionConstructorParametersEndPosition, const Vector<JSTextPosition>* instanceFieldLocations)
++std::unique_ptr<ParsedNode> Parser<LexerType>::parse(ParserError& error, const Identifier& calleeName, SourceParseMode parseMode, ParsingContext parsingContext, Optional<int> functionConstructorParametersEndPosition, const Vector<JSTextPosition>* classFieldLocations)
+ {
+     int errLine;
+     String errMsg;
+@@ -1974,7 +1974,7 @@ std::unique_ptr<ParsedNode> Parser<LexerType>::parse(ParserError& error, const I
+     ASSERT(m_source->startColumn() > OrdinalNumber::beforeFirst());
+     unsigned startColumn = m_source->startColumn().zeroBasedInt();
+ 
+-    auto parseResult = parseInner(calleeName, parseMode, parsingContext, functionConstructorParametersEndPosition, instanceFieldLocations);
++    auto parseResult = parseInner(calleeName, parseMode, parsingContext, functionConstructorParametersEndPosition, classFieldLocations);
+ 
+     int lineNumber = m_lexer->lineNumber();
+     bool lexError = m_lexer->sawError();
+@@ -2058,7 +2058,7 @@ std::unique_ptr<ParsedNode> parse(
+     DerivedContextType derivedContextType = DerivedContextType::None,
+     EvalContextType evalContextType = EvalContextType::None,
+     DebuggerParseData* debuggerParseData = nullptr,
+-    const Vector<JSTextPosition>* instanceFieldLocations = nullptr,
++    const Vector<JSTextPosition>* classFieldLocations = nullptr,
+     bool isInsideOrdinaryFunction = false)
+ {
+     ASSERT(!source.provider()->source().isNull());
+@@ -2070,7 +2070,7 @@ std::unique_ptr<ParsedNode> parse(
+     std::unique_ptr<ParsedNode> result;
+     if (source.provider()->source().is8Bit()) {
+         Parser<Lexer<LChar>> parser(vm, source, builtinMode, strictMode, scriptMode, parseMode, superBinding, defaultConstructorKindForTopLevelFunction, derivedContextType, isEvalNode<ParsedNode>(), evalContextType, debuggerParseData, isInsideOrdinaryFunction);
+-        result = parser.parse<ParsedNode>(error, name, parseMode, isEvalNode<ParsedNode>() ? ParsingContext::Eval : ParsingContext::Program, WTF::nullopt, instanceFieldLocations);
++        result = parser.parse<ParsedNode>(error, name, parseMode, isEvalNode<ParsedNode>() ? ParsingContext::Eval : ParsingContext::Program, WTF::nullopt, classFieldLocations);
+         if (positionBeforeLastNewline)
+             *positionBeforeLastNewline = parser.positionBeforeLastNewline();
+         if (builtinMode == JSParserBuiltinMode::Builtin) {
+@@ -2083,7 +2083,7 @@ std::unique_ptr<ParsedNode> parse(
+     } else {
+         ASSERT_WITH_MESSAGE(defaultConstructorKindForTopLevelFunction == ConstructorKind::None, "BuiltinExecutables's special constructors should always use a 8-bit string");
+         Parser<Lexer<UChar>> parser(vm, source, builtinMode, strictMode, scriptMode, parseMode, superBinding, defaultConstructorKindForTopLevelFunction, derivedContextType, isEvalNode<ParsedNode>(), evalContextType, debuggerParseData, isInsideOrdinaryFunction);
+-        result = parser.parse<ParsedNode>(error, name, parseMode, isEvalNode<ParsedNode>() ? ParsingContext::Eval : ParsingContext::Program, WTF::nullopt, instanceFieldLocations);
++        result = parser.parse<ParsedNode>(error, name, parseMode, isEvalNode<ParsedNode>() ? ParsingContext::Eval : ParsingContext::Program, WTF::nullopt, classFieldLocations);
+         if (positionBeforeLastNewline)
+             *positionBeforeLastNewline = parser.positionBeforeLastNewline();
+     }
+diff --git a/Source/JavaScriptCore/parser/ParserModes.h b/Source/JavaScriptCore/parser/ParserModes.h
+index 641312ccc9bc..4153067f65f1 100644
+--- a/Source/JavaScriptCore/parser/ParserModes.h
++++ b/Source/JavaScriptCore/parser/ParserModes.h
+@@ -66,7 +66,7 @@ enum class SourceParseMode : uint8_t {
+     AsyncGeneratorWrapperFunctionMode = 16,
+     AsyncGeneratorWrapperMethodMode   = 17,
+     GeneratorWrapperMethodMode        = 18,
+-    InstanceFieldInitializerMode      = 19,
++    ClassFieldInitializerMode         = 19,
+ };
+ 
+ class SourceParseModeSet { 
+@@ -116,7 +116,7 @@ ALWAYS_INLINE bool isFunctionParseMode(SourceParseMode parseMode)
+         SourceParseMode::AsyncGeneratorBodyMode,
+         SourceParseMode::AsyncGeneratorWrapperFunctionMode,
+         SourceParseMode::AsyncGeneratorWrapperMethodMode,
+-        SourceParseMode::InstanceFieldInitializerMode).contains(parseMode);
++        SourceParseMode::ClassFieldInitializerMode).contains(parseMode);
+ } 
+ 
+ ALWAYS_INLINE bool isAsyncFunctionParseMode(SourceParseMode parseMode) 
+diff --git a/Source/JavaScriptCore/runtime/FunctionPrototype.cpp b/Source/JavaScriptCore/runtime/FunctionPrototype.cpp
+index 2361ad713bff..000bb71907ac 100644
+--- a/Source/JavaScriptCore/runtime/FunctionPrototype.cpp
++++ b/Source/JavaScriptCore/runtime/FunctionPrototype.cpp
+@@ -109,7 +109,7 @@ EncodedJSValue JSC_HOST_CALL functionProtoFuncToString(JSGlobalObject* globalObj
+             break;
+ 
+         case SourceParseMode::ArrowFunctionMode:
+-        case SourceParseMode::InstanceFieldInitializerMode:
++        case SourceParseMode::ClassFieldInitializerMode:
+             functionHeader = "";
+             break;
+ 
+diff --git a/Source/JavaScriptCore/runtime/JSFunction.cpp b/Source/JavaScriptCore/runtime/JSFunction.cpp
+index d556cdee6298..ffee8f50da1d 100644
+--- a/Source/JavaScriptCore/runtime/JSFunction.cpp
++++ b/Source/JavaScriptCore/runtime/JSFunction.cpp
+@@ -426,7 +426,7 @@ EncodedJSValue JSFunction::callerGetter(JSGlobalObject* globalObject, EncodedJSV
+     case SourceParseMode::AsyncGeneratorWrapperFunctionMode:
+     case SourceParseMode::AsyncGeneratorWrapperMethodMode:
+     case SourceParseMode::GeneratorWrapperMethodMode:
+-    case SourceParseMode::InstanceFieldInitializerMode:
++    case SourceParseMode::ClassFieldInitializerMode:
+         if (!function->jsExecutable()->isInStrictContext())
+             return JSValue::encode(caller);
+         return JSValue::encode(throwTypeError(globalObject, scope, "Function.caller used to retrieve strict caller"_s));
+-- 
+2.26.2
+
